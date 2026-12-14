@@ -615,6 +615,9 @@ void Phototonic::createImageViewer() {
     imageViewer->setContextMenuPolicy(Qt::DefaultContextMenu);
     imageViewer->setContextMenu(contextMenu);
     Settings::isFullScreen = Settings::value(Settings::optionFullScreenMode, false).toBool();
+#ifdef __amigaos4__
+    Settings::isFullScreen = false;   // EPM: full screen is a mode for the picture, not a saved setting
+#endif
     m_fullScreenAction->setChecked(Settings::isFullScreen);
 }
 
@@ -1930,7 +1933,41 @@ void Phototonic::showSettings() {
     settingsDialog->deleteLater();
 }
 
+#ifdef __amigaos4__
+static bool m_epmFullOpenedViewer = false;   // EPM: full screen opened the viewer itself
+static bool m_epmSlideFull = false;          // EPM: slide show switched full screen on
+static bool m_epmSlideOpenedViewer = false;  // EPM: slide show opened the viewer itself
+#endif
+
 void Phototonic::toggleFullScreen() {
+#ifdef __amigaos4__
+    // EPM (Steven): full screen shows only the picture, not the whole program window
+    Settings::isFullScreen = m_fullScreenAction->isChecked();
+    if (Settings::isFullScreen) {
+        if (!m_presentationMode) {
+            if (!thumbsViewer->model()->rowCount()) {
+                m_fullScreenAction->setChecked(false);
+                Settings::isFullScreen = false;
+                return;
+            }
+            if (!thumbsViewer->currentIndex().isValid())
+                loadImage(Phototonic::First);
+            m_epmFullOpenedViewer = true;
+            showViewer();   // opens full screen because isFullScreen is set
+        } else {
+            setWindowState(windowState() | Qt::WindowFullScreen);
+            imageViewer->setCursorHiding(true);
+        }
+    } else {
+        setWindowState(windowState() & ~Qt::WindowFullScreen);
+        imageViewer->setCursorHiding(false);
+        if (m_epmFullOpenedViewer) {
+            m_epmFullOpenedViewer = false;
+            hideViewer();
+        }
+    }
+    return;
+#endif
     Settings::isFullScreen = m_fullScreenAction->isChecked();
     imageViewer->setCursorHiding(Settings::isFullScreen);
     const bool useDock = imagePreviewDock->isFloating() && imagePreviewDock->isVisible();
@@ -2628,13 +2665,21 @@ void Phototonic::updateActions() {
             setViewerKeyEventsEnabled(true);
             m_imageInfoAction->setShortcuts(QList<QKeySequence>() << m_imageInfoAction->shortcut() << Qt::Key_I);
             m_showGridAction->setShortcuts(QList<QKeySequence>() << m_showGridAction->shortcut() << Qt::Key_G);
+#ifdef __amigaos4__
+            m_fullScreenAction->setEnabled(true);   // EPM: full screen opens the picture
+#else
             m_fullScreenAction->setEnabled(imagePreviewDock->isFloating());
+#endif
             m_closeImageAction->setEnabled(false);
         } else {
             m_imageInfoAction->setShortcuts(QList<QKeySequence>() << m_imageInfoAction->shortcut());
             m_showGridAction->setShortcuts(QList<QKeySequence>() << m_showGridAction->shortcut());
             setViewerKeyEventsEnabled(false);
+#ifdef __amigaos4__
+            m_fullScreenAction->setEnabled(true);   // EPM: full screen opens the picture
+#else
             m_fullScreenAction->setEnabled(false);
+#endif
             m_closeImageAction->setEnabled(false);
         }
     }
@@ -2954,7 +2999,7 @@ void Phototonic::closeEvent(QCloseEvent *event) {
     // AmigaOS: the window's close gadget is the obvious "close this picture" control,
     // so while a picture is shown it returns to the thumbnails instead of quitting.
     if (m_presentationMode) {
-        hideViewer();
+            hideViewer();
         event->ignore();
         return;
     }
@@ -3120,12 +3165,38 @@ void Phototonic::setSlideShow(bool active) {
         SlideShowTimer->stop();
         SlideShowTimer->deleteLater();
         toggle->setIcon(QIcon::fromTheme("media-playback-start", QIcon(":/images/media-playback-start.png")));
+#ifdef __amigaos4__
+        // EPM: back to where the slide show started
+        if (m_epmSlideOpenedViewer && m_presentationMode) {
+            QTimer::singleShot(0, this, [this]() { if (m_presentationMode) hideViewer(); });
+        } else if (m_epmSlideFull && m_presentationMode) {
+            m_fullScreenAction->setChecked(false);
+            Settings::isFullScreen = false;
+            setWindowState(windowState() & ~Qt::WindowFullScreen);
+            imageViewer->setCursorHiding(false);
+        }
+        m_epmSlideFull = false;
+        m_epmSlideOpenedViewer = false;
+#endif
     } else {
         if (thumbsViewer->model()->rowCount() <= 0) {
             m_slideShowActive = false;
             return;
         }
 
+#ifdef __amigaos4__
+        // EPM (Steven): a slide show is always full screen
+        m_epmSlideOpenedViewer = !m_presentationMode;
+        if (!m_fullScreenAction->isChecked()) {
+            m_epmSlideFull = true;
+            m_fullScreenAction->setChecked(true);
+            Settings::isFullScreen = true;
+            if (m_presentationMode) {
+                setWindowState(windowState() | Qt::WindowFullScreen);
+                imageViewer->setCursorHiding(true);
+            }
+        }
+#endif
         if (!m_presentationMode) {
             QModelIndexList selection = thumbsViewer->selectionModel()->selectedIndexes();
             if (selection.size() < 2) {
@@ -3226,7 +3297,7 @@ void Phototonic::slideShowHandler() {
         next = Settings::wrapImageList ? -1 : -2;
 
     if (next > -1 && next < thumbsViewer->model()->rowCount())
-        connect (imageViewer, &ImageViewer::imageLoaded, this, [this]() { imageViewer->preload(thumbsViewer->fullPathOf(next));}, Qt::SingleShotConnection);
+        connect (imageViewer, &ImageViewer::imageLoaded, this, [this]() { if (next > -1) imageViewer->preload(thumbsViewer->fullPathOf(next));}, Qt::SingleShotConnection);
 }
 
 void Phototonic::loadImage(SpecialImageIndex idx) {
@@ -3283,6 +3354,14 @@ void Phototonic::setViewerKeyEventsEnabled(bool enabled) {
 }
 
 void Phototonic::hideViewer() {
+#ifdef __amigaos4__
+    // EPM: leaving the picture also leaves full screen (it isn't a sticky setting here)
+    m_epmFullOpenedViewer = false;
+    if (m_fullScreenAction->isChecked()) {
+        m_fullScreenAction->setChecked(false);
+        Settings::isFullScreen = false;
+    }
+#endif
     if (imagePreviewDock->isFloating()) {
         imagePreviewDock->setWindowState(imagePreviewDock->windowState() & ~Qt::WindowFullScreen);
     }
