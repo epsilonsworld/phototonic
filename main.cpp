@@ -104,6 +104,34 @@ static void epmDiag()
 }
 #endif
 
+#ifdef __amigaos4__
+#include <proto/dos.h>
+#include <cstdlib>
+static bool s_epmMadeQtAssign = false;
+static void epmRemoveQtAssign()
+{
+    if (s_epmMadeQtAssign)
+        IDOS->AssignLock("qt6-amiga", ZERO);
+}
+static void epmEnsureQtAssign()
+{
+    struct DosList *dl = IDOS->LockDosList(LDF_ASSIGNS | LDF_VOLUMES | LDF_DEVICES | LDF_READ);
+    const bool exists = IDOS->FindDosEntry(dl, "qt6-amiga", LDF_ASSIGNS | LDF_VOLUMES | LDF_DEVICES) != nullptr;
+    IDOS->UnLockDosList(LDF_ASSIGNS | LDF_VOLUMES | LDF_DEVICES | LDF_READ);
+    if (exists)
+        return;
+    BPTR dir = IDOS->Lock("PROGDIR:", SHARED_LOCK);
+    if (!dir)
+        return;
+    if (IDOS->AssignLock("qt6-amiga", dir)) {   // the assign now owns the lock
+        s_epmMadeQtAssign = true;
+        atexit(epmRemoveQtAssign);
+    } else {
+        IDOS->UnLock(dir);
+    }
+}
+#endif
+
 int main(int argc, char *argv[]) {
 #ifdef __amigaos4__
     epmDiag();
@@ -121,6 +149,12 @@ int main(int argc, char *argv[]) {
         qputenv("XDG_CACHE_HOME", "/PROGDIR/Cache");
     if (qgetenv("TMPDIR").isEmpty())
         qputenv("TMPDIR", "/T");
+#endif
+#ifdef __amigaos4__
+    // EPM: Qt looks for its files under its build prefix "/qt6-amiga" (qt6-amiga:). If that
+    // assign doesn't exist, point it at the program's drawer for as long as we run, so users
+    // no longer have to type "assign qt6-amiga: """ first. An existing assign is left alone.
+    epmEnsureQtAssign();
 #endif
     QApplication QApp(argc, argv);
 #ifdef __amigaos4__
@@ -246,7 +280,7 @@ int main(int argc, char *argv[]) {
         QApp.installTranslator(&qTranslatorPhototonic);
     } else if (qTranslatorPhototonic.load(locale, "phototonic", "_", ":/translations")) {
         QApp.installTranslator(&qTranslatorPhototonic);
-    } else {
+    } else if (!locale.name().startsWith(QLatin1String("en")) && locale.name() != QLatin1String("C")) {   // EPM: English needs none
         qWarning("No translation module found for your locale.\nPlace a phototonic_%s.tm or phototonic_%s.tm module into %s",
                     qUtf8Printable(locale.bcp47Name()),
                     qUtf8Printable(locale.name()),

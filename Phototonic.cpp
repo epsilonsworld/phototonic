@@ -81,6 +81,7 @@
 #include "Settings.h"
 #ifdef __amigaos4__
 #include "amiga/epmpath.h"
+#include "amiga/epmsystem.h"
 #define EPM_SHOWPATH(p) EpmPath::toAmiga(p)
 #else
 #define EPM_SHOWPATH(p) (p)
@@ -641,6 +642,7 @@ void Phototonic::createActions() {
 
     m_fullScreenAction = MAKE_ACTION(tr("Full Screen"), "fullScreen", "Alt+Return");
     action->setCheckable(true);
+    SET_ICON(view-fullscreen);
     connect(action, SIGNAL(triggered()), this, SLOT(toggleFullScreen()));
 
     MAKE_ACTION(tr("Preferences"), "settings", "Ctrl+P");
@@ -897,6 +899,9 @@ void Phototonic::createActions() {
     connect(action, SIGNAL(triggered()), this, SLOT(newImage()));
 
     m_wallpaperAction = MAKE_ACTION_NOSC(tr("Set Wallpaper"), "setwallpaper");
+#ifdef __amigaos4__
+    action->setText(tr("Set as Workbench Backdrop"));
+#endif
     connect(action, &QAction::triggered, this, &Phototonic::runExternalApp);
 
     openWithSubMenu = new QMenu(tr("Open With..."));
@@ -1725,11 +1730,42 @@ void Phototonic::setPathFocus() {
 }
 
 void Phototonic::runExternalApp() {
+#ifdef __amigaos4__
+    // EPM: "Set Wallpaper" = the Workbench backdrop, through the WBPattern prefs editor
+    if (sender() == m_wallpaperAction) {
+        QString path;
+        if (!focusIsOnBrowsing())
+            path = imageViewer->fullImagePath;
+        else if (thumbsViewer->selectionModel()->selectedIndexes().size() == 1)
+            path = thumbsViewer->fullPathOf(thumbsViewer->selectionModel()->selectedIndexes().first().row());
+        if (path.isEmpty() || path.startsWith(':')) {
+            setStatus(tr("Select one picture."));
+            return;
+        }
+        MessageBox box(this, MessageBox::Yes | MessageBox::No | MessageBox::Cancel, MessageBox::Yes);
+        box.button(MessageBox::Yes)->setText(tr("Use"));
+        box.button(MessageBox::No)->setText(tr("Save"));
+        const int answer = box.ask(tr("Workbench backdrop"),
+            tr("Show %1 as the Workbench backdrop?\n\nUse: until the next reboot.\nSave: keep it as the backdrop.")
+                .arg(EpmPath::toAmiga(path)));
+        if (answer == MessageBox::Cancel)
+            return;
+        QString why;
+        if (EpmSystem::setBackdrop(EpmPath::toAmiga(path), answer == MessageBox::No, &why))
+            setStatus(tr("Workbench backdrop set."));
+        else
+            MessageBox(this).critical(tr("Error"), tr("Could not set the Workbench backdrop (%1).").arg(why));
+        return;
+    }
+#endif
     QString execCommand = sender() == m_wallpaperAction ? Settings::wallpaperCommand :
                         Settings::externalApps[static_cast<QAction*>(sender())->text()];
 
     auto substituteCommand = [this,&execCommand](QString path) {
         char parameter = 2;
+#ifdef __amigaos4__
+        path = EpmPath::toAmiga(path);   // EPM: other programs want "Work:Photos/a.jpg"
+#endif
         if (execCommand.contains("%f", Qt::CaseInsensitive))
             execCommand.replace("%f", path, Qt::CaseInsensitive);
         else if (execCommand.contains("%u", Qt::CaseInsensitive))
@@ -1779,19 +1815,27 @@ void Phototonic::runExternalApp() {
                     return;
                 }
                 for (int tn = selectedIdxList.size() - 1; tn >= 0; --tn) {
-                    execCommand += " \"" + thumbsViewer->fullPathOf(selectedIdxList.at(tn).row()) + "\"";
+                    execCommand += " \"" + EPM_SHOWPATH(thumbsViewer->fullPathOf(selectedIdxList.at(tn).row())) + "\"";
                 }
             }
         }
     }
+#ifdef __amigaos4__
+    if (!EpmSystem::runAsync(execCommand)) {   // EPM: AmigaDOS command line, run in the background
+#else
     QStringList command = QProcess::splitCommand(execCommand);
     if (!QProcess::startDetached(command.takeFirst(), command)) {
+#endif
         MessageBox(this).critical(tr("Error"), tr("Failed to start external application."));
     }
 }
 
 void Phototonic::updateExternalApps() {
+#ifdef __amigaos4__
+    m_wallpaperAction->setVisible(true);   // EPM: Workbench backdrop, always available
+#else
     m_wallpaperAction->setVisible(!Settings::wallpaperCommand.isEmpty());
+#endif
     int actionNumber = 0;
     QMapIterator<QString, QString> externalAppsIterator(Settings::externalApps);
 
@@ -2363,7 +2407,11 @@ void Phototonic::deleteImages(bool trash) { // Deleting selected thumbnails
         QFile fileToRemove(fileNameFullPath);
         bool deleteOk;
         if (trash)
+#ifdef __amigaos4__
+            deleteOk = EpmPath::moveToTrash(fileNameFullPath);   // EPM: the volume's Trashcan
+#else
             deleteOk = fileToRemove.moveToTrash();
+#endif
         else
             deleteOk = fileToRemove.remove();
 
@@ -2433,7 +2481,12 @@ void Phototonic::deleteFromViewer(bool trash) {
     }
 
     QString trashError;
-    if (trash ? QFile::moveToTrash(fullPath) : QFile::remove(fullPath)) {
+#ifdef __amigaos4__
+#define EPM_TRASH(p) EpmPath::moveToTrash(p)
+#else
+#define EPM_TRASH(p) QFile::moveToTrash(p)
+#endif
+    if (trash ? EPM_TRASH(fullPath) : QFile::remove(fullPath)) {
         m_deleteInProgress = true;
         int currentRow = thumbsViewer->currentIndex().row();
         loadImage(Phototonic::Next);
@@ -2738,9 +2791,12 @@ void Phototonic::readSettings() {
         const QString upstream = "prevImage,nextImage,firstImage,lastImage,toggleSlideShow,|,save,saveAs,moveToTrash,delete,"
                                  "|,zoomIn,zoomOut,resetZoom,origZoom,rotateRight,rotateLeft,rotateMouse,flipH,flipV,|,"
                                  "resize,crop,blackout,cartouche,annotate,colors";
+        const QString test14 = "prevImage,nextImage,|,rotateLeft,rotateRight,flipH,flipV,|,save,cancelChanges,|,"
+                               "zoomIn,zoomOut,resetZoom,origZoom,|,crop,colors,moveToTrash";
         QString stored = Settings::imageToolActions.join(',');
+        const bool wasTest14 = (stored == test14);
         stored.replace(",cancelChanges", "");
-        if (stored == upstream)
+        if (stored == upstream || wasTest14)
             Settings::imageToolActions = SettingsDialog::defaultImageToolActions();
     }
     // EPM: make sure Save Changes and Cancel Changes are on the viewer toolbar
@@ -2777,6 +2833,11 @@ void Phototonic::readSettings() {
         Settings::externalApps[extApps.at(i)] = Settings::appSettings->value(extApps.at(i)).toString();
     }
     Settings::appSettings->endGroup();
+#ifdef __amigaos4__
+    // EPM: a sensible start for "Open With"; more can be added in the settings
+    if (Settings::externalApps.isEmpty())
+        Settings::externalApps[QStringLiteral("MultiView")] = QStringLiteral("SYS:Utilities/MultiView \"%f\"");
+#endif
 
     Settings::beginGroup(Settings::optionBangs);
     QStringList bangs = Settings::appSettings->childKeys();
@@ -3235,7 +3296,8 @@ void Phototonic::hideViewer() {
 //    restoreState(Settings::value(Settings::optionWindowState).toByteArray());
 
     m_presentationMode = false;
-    m_centralLayout->setCurrentWidget(thumbsViewer);
+    if (m_centralLayout->indexOf(thumbsViewer) >= 0)   // EPM: avoid a QStackedLayout warning
+        m_centralLayout->setCurrentWidget(thumbsViewer);
 
     setDocksVisibility(true);
     thumbsViewer->setResizeEnabled(true);
@@ -3832,7 +3894,7 @@ void Phototonic::deleteDirectory(bool trash) {
     msgBox.button(MessageBox::Yes)->setText(trash ? tr("OK") : tr("Delete Directory"));
 
     if (msgBox.warning(tr("Delete Directory"), question) == MessageBox::Yes) {
-        removeDirectoryOk = trash ? QFile::moveToTrash(deletePath) : removeDirectoryOperation(deletePath);
+        removeDirectoryOk = trash ? EPM_TRASH(deletePath) : removeDirectoryOperation(deletePath);
     } else {
         return selectCurrentViewDir();
     }
@@ -3904,6 +3966,19 @@ QString Phototonic::getSelectedPath() {
 
 void Phototonic::positionImageToolbar() {
     const QSize s16(16,16);
+#ifdef __amigaos4__
+    // EPM (Steven): always a small horizontal strip in the bottom-left corner of the picture,
+    // so it covers as little of the photo as possible
+    if (m_imageToolBar->orientation() != Qt::Horizontal || m_imageToolBar->iconSize() != s16) {
+        m_imageToolBar->setOrientation(Qt::Horizontal);
+        m_imageToolBar->setIconSize(s16);
+    }
+    m_imageToolBar->adjustSize();
+    if (m_imageToolBar->width() > imageViewer->width() - 16)
+        m_imageToolBar->resize(qMax(64, imageViewer->width() - 16), m_imageToolBar->height());
+    m_imageToolBar->move(8, imageViewer->height() - m_imageToolBar->height() - 8);
+    return;
+#endif
     if (m_imageToolBar->orientation() == Qt::Horizontal) {
         // can we get this back to vertical?
         if (m_imageToolBar->width() < imageViewer->height()) {

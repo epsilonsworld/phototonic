@@ -13,6 +13,9 @@ namespace EpmPath {
     QString toAmiga(const QString &unixPath);           // "/Work/Photos" -> "Work:Photos"
     QString fromAmiga(const QString &text, bool resolve = true);   // "Work:Photos" -> "/Work/Photos"
     bool isVolume(const QString &unixPath);             // "/Work" (one level below the root)
+    // Moves a file or drawer into the Trashcan drawer at the top of its own volume
+    // (created if missing, with a trashcan icon if ENV:Sys/def_Trashcan.info exists).
+    bool moveToTrash(const QString &unixPath);
 }
 
 // Shows volumes as "Name:" with a drive icon

@@ -111,8 +111,8 @@ amiga {
     RESOURCES += amiga/amigafonts.qrc
     # Lossless JPEG rotation (jpegtran's transupp.c, libjpeg-turbo 2.1.1, IJG licence). It uses the
     # libjpeg that is built into Qt's JPEG plugin; EPM_JPEG_SRC = <amiga-qt6>/src/3rdparty/libjpeg/src
-    SOURCES += amiga/epmjpeg.cpp amiga/transupp.c amiga/epmpath.cpp
-    HEADERS += amiga/epmjpeg.h amiga/transupp.h amiga/epmpath.h
+    SOURCES += amiga/epmjpeg.cpp amiga/transupp.c amiga/epmpath.cpp amiga/epmsystem.cpp
+    HEADERS += amiga/epmjpeg.h amiga/transupp.h amiga/epmpath.h amiga/epmsystem.h
     INCLUDEPATH += $$(EPM_JPEG_SRC)
     INCLUDEPATH += $$(EPM_SDK)/local/clib4/include
     LIBS += -L$$(EPM_SDK)/local/clib4/lib -L$$(EPM_STUBS)

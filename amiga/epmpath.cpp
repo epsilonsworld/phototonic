@@ -3,6 +3,12 @@
 #include "epmpath.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+#include <proto/exec.h>
+#include <proto/wb.h>
+#include <workbench/workbench.h>
 
 #include <proto/dos.h>
 
@@ -66,4 +72,58 @@ QVariant EpmFileSystemModel::data(const QModelIndex &index, int role) const
         }
     }
     return QFileSystemModel::data(index, role);
+}
+
+static void epmTellWorkbench(const QString &unixDir, const QString &name, LONG action)
+{
+    struct Library *wbBase = IExec->OpenLibrary("workbench.library", 44);
+    if (!wbBase)
+        return;
+    struct WorkbenchIFace *iwb = (struct WorkbenchIFace *)IExec->GetInterface(wbBase, "main", 1, nullptr);
+    if (iwb) {
+        BPTR lock = IDOS->Lock(EpmPath::toAmiga(unixDir).toLatin1().constData(), SHARED_LOCK);
+        if (lock) {
+            iwb->UpdateWorkbench(name.toLatin1().constData(), lock, action);
+            IDOS->UnLock(lock);
+        }
+        IExec->DropInterface((struct Interface *)iwb);
+    }
+    IExec->CloseLibrary(wbBase);
+}
+
+bool EpmPath::moveToTrash(const QString &unixPath)
+{
+    const QFileInfo src(unixPath);
+    if (!src.exists() || !unixPath.startsWith(QLatin1Char('/')))
+        return false;
+    const int slash = unixPath.indexOf(QLatin1Char('/'), 1);
+    if (slash < 0)
+        return false;                                  // a whole volume can't go to the Trashcan
+    const QString volume = unixPath.left(slash);       // "/Work"
+    const QString trash = volume + QStringLiteral("/Trashcan");
+    if (src.absoluteFilePath().startsWith(trash + QLatin1Char('/')) || src.absoluteFilePath() == trash)
+        return false;                                  // already in it
+
+    if (!QFileInfo(trash).isDir()) {
+        if (!QDir().mkdir(trash))
+            return false;
+        QFile::copy(QStringLiteral("/ENV/Sys/def_Trashcan.info"), trash + QStringLiteral(".info"));
+        epmTellWorkbench(volume, QStringLiteral("Trashcan"), UPDATEWB_ObjectAdded);
+    }
+
+    QString name = src.fileName();
+    QString dest = trash + QLatin1Char('/') + name;
+    for (int n = 1; QFileInfo::exists(dest) && n < 10000; n++) {
+        name = src.fileName() + QStringLiteral(".%1").arg(n);
+        dest = trash + QLatin1Char('/') + name;
+    }
+    // Same volume, so this is a rename (no copying); the icon goes with it if there is one
+    if (!QFile::rename(src.absoluteFilePath(), dest))
+        return false;
+    const QString info = src.absoluteFilePath() + QStringLiteral(".info");
+    if (QFileInfo::exists(info))
+        QFile::rename(info, dest + QStringLiteral(".info"));
+    epmTellWorkbench(src.absolutePath(), src.fileName(), UPDATEWB_ObjectRemoved);
+    epmTellWorkbench(trash, name, UPDATEWB_ObjectAdded);
+    return true;
 }
