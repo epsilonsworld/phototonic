@@ -1,0 +1,9 @@
+<RCC>
+  <qresource prefix="/amigafonts">
+    <file alias="DejaVuSans.ttf">fonts/DejaVuSans.ttf</file>
+    <file alias="DejaVuSans-Bold.ttf">fonts/DejaVuSans-Bold.ttf</file>
+  </qresource>
+  <qresource prefix="/qt/etc">
+    <file alias="qt.conf">qtconf/qt.conf</file>
+  </qresource>
+</RCC>

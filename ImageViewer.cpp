@@ -32,6 +32,7 @@
 #include <QMouseEvent>
 #include <QMovie>
 #include <QPainter>
+#include <QDialogButtonBox>
 #include <QPaintEvent>
 #include <QPushButton>
 #include <QTextEdit>
@@ -77,7 +78,7 @@ class ClickToClose : public QObject {
 ClickToClose *gs_clickToClose = nullptr;
 
 
-ImageViewer::ImageViewer(QWidget *parent) : QOpenGLWidget(parent) {
+ImageViewer::ImageViewer(QWidget *parent) : ImageViewerBase(parent) {
 
     if (!gs_clickToClose)
         gs_clickToClose = new ClickToClose;
@@ -274,7 +275,7 @@ void ImageViewer::scaleImage(QSize newSize) {
 }
 
 void ImageViewer::resizeEvent(QResizeEvent *event) {
-    QOpenGLWidget::resizeEvent(event);
+    ImageViewerBase::resizeEvent(event);
     const bool mapCrop = cropRubberBand && cropRubberBand->isVisibleTo(this);
     QRect isoCropRect;
     if (mapCrop) {
@@ -289,7 +290,7 @@ void ImageViewer::resizeEvent(QResizeEvent *event) {
 }
 
 void ImageViewer::showEvent(QShowEvent *event) {
-    QOpenGLWidget::showEvent(event);
+    ImageViewerBase::showEvent(event);
     resizeImage();
 }
 
@@ -1004,7 +1005,7 @@ void ImageViewer::setCursorHiding(bool hide) {
 }
 
 void ImageViewer::mouseDoubleClickEvent(QMouseEvent *event) {
-    QOpenGLWidget::mouseDoubleClickEvent(event);
+    ImageViewerBase::mouseDoubleClickEvent(event);
     while (QApplication::overrideCursor()) {
         QApplication::restoreOverrideCursor();
     }
@@ -1036,7 +1037,7 @@ void ImageViewer::mousePressEvent(QMouseEvent *event) {
         QApplication::setOverrideCursor(Qt::ClosedHandCursor);
         event->accept();
     }
-    QOpenGLWidget::mousePressEvent(event);
+    ImageViewerBase::mousePressEvent(event);
 }
 
 void ImageViewer::mouseReleaseEvent(QMouseEvent *event) {
@@ -1047,7 +1048,7 @@ void ImageViewer::mouseReleaseEvent(QMouseEvent *event) {
         }
     }
 
-    QOpenGLWidget::mouseReleaseEvent(event);
+    ImageViewerBase::mouseReleaseEvent(event);
 }
 
 void ImageViewer::updateRubberBandFeedback(QRect geom) {
@@ -1499,7 +1500,7 @@ void ImageViewer::contextMenuEvent(QContextMenuEvent *) {
 }
 
 void ImageViewer::focusInEvent(QFocusEvent *event) {
-    QOpenGLWidget::focusInEvent(event);
+    ImageViewerBase::focusInEvent(event);
     emit gotFocus();
 }
 

@@ -36,6 +36,7 @@
 
 #include "Settings.h"
 #include "SettingsDialog.h"
+#include <QAction>
 #include "ShortcutsTable.h"
 
 

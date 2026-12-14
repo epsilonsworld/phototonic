@@ -124,6 +124,12 @@ InfoView::InfoView(QWidget *parent) : QWidget(parent) {
     infoViewerLayout->addLayout(filterLayout);
 
     setLayout(infoViewerLayout);
+#ifdef __amigaos4__
+    // EPM: let the Image Info dock shrink further, so the dock above it (Thumbs or
+    // Preview) can be given more room. The table scrolls when it gets small.
+    infoViewerTable->setMinimumHeight(40);
+    setMinimumHeight(0);
+#endif
     m_histogram->installEventFilter(this);
     infoViewerTable->installEventFilter(this);
 }
@@ -439,8 +445,23 @@ void InfoView::read(QString imageFullPath, const QImage &histogram) {
             addEntry(i.key(), i.value().first, true, i.value().second);
     }
 
+#ifdef __amigaos4__
+    // EPM: long Exif/XMP names (e.g. JPEGInterchangeFormatLength) made the name column so
+    // wide that the values were pushed out of the narrow dock and looked missing. Cap the
+    // name column at about half the width; longer names are shortened with "...".
+    infoViewerTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    infoViewerTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    infoViewerTable->setTextElideMode(Qt::ElideRight);
+    infoViewerTable->resizeColumnToContents(0);
+    {
+        const int maxNameWidth = qMax(60, infoViewerTable->viewport()->width() / 2);
+        if (infoViewerTable->columnWidth(0) > maxNameWidth)
+            infoViewerTable->setColumnWidth(0, maxNameWidth);
+    }
+#else
     infoViewerTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     infoViewerTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+#endif
     filterItems();
     connect(imageInfoModel, SIGNAL(itemChanged(QStandardItem*)), this, SLOT(showSaveButton(QStandardItem*)));
 }

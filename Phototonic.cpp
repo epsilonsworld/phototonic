@@ -41,6 +41,7 @@
 #include <QRandomGenerator>
 #include <QScrollBar>
 #include <QSettings>
+#include <QDir>
 #include <QSpinBox>
 #include <QSocketNotifier>
 #include <QStackedLayout>
@@ -94,7 +95,15 @@ static QString localFile(const QString &fileOrUrl) {
 Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filter, QWidget *parent) : QMainWindow(parent) {
     imageViewer = nullptr;
     m_presentationMode = false;
+#ifdef __amigaos4__
+    // EPM: keep settings (including the window and dock layout) in ENVARC:Phototonic,
+    // the usual place for AmigaOS program preferences. Qt's default ($HOME/.config)
+    // would need a home: assign, and with requesters off it silently saved nothing.
+    QDir().mkpath(QStringLiteral("/ENVARC/Phototonic"));
+    Settings::appSettings = new QSettings(QStringLiteral("/ENVARC/Phototonic/phototonic.ini"), QSettings::IniFormat);
+#else
     Settings::appSettings = new QSettings("phototonic", "phototonic");
+#endif
 
     fileSystemModel = new QFileSystemModel(this);
     fileSystemModel->setFilter(QDir::AllDirs | QDir::Dirs | QDir::NoDotAndDotDot);
@@ -198,6 +207,18 @@ Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filt
 
     restoreGeometry(Settings::value(Settings::optionGeometry, QByteArray()).toByteArray());
     restoreState(Settings::value(Settings::optionWindowState, QByteArray()).toByteArray());
+#ifdef __amigaos4__
+    // EPM: on the first start (no saved layout) open in the picture + thumbnails layout.
+    if (Settings::value(Settings::optionWindowState, QByteArray()).toByteArray().isEmpty()) {
+        QTimer::singleShot(300, this, [this]() {
+            if (m_presentationMode)
+                return;
+            imagePreviewDock->hide();
+            m_thumbViewDock->show();
+            epmSizeRightDocks();
+        });
+    }
+#endif
 
     processStartupArguments(argumentsList, filesStartAt);
     if (Settings::currentDirectory.isEmpty())
@@ -1005,7 +1026,7 @@ void Phototonic::createActions() {
     QTimer::singleShot(500, this, [this]() {
         QElapsedTimer profiler;
         profiler.start();
-        QList<QAction*> actionlist = findChildren<QAction*>(Qt::FindDirectChildrenOnly);
+        QList<QAction*> actionlist = findChildren<QAction*>(QString(), Qt::FindDirectChildrenOnly);
         for (QAction *action : actionlist) {
             if (profiler.elapsed() > 30) {
                 QApplication::processEvents();
@@ -1027,7 +1048,7 @@ QAction *Phototonic::action(const QString name, bool dropCache) const {
         return nullptr;
     }
     if (actions.isEmpty()) {
-        QList<QAction*> actionlist = findChildren<QAction*>(Qt::FindDirectChildrenOnly);
+        QList<QAction*> actionlist = findChildren<QAction*>(QString(), Qt::FindDirectChildrenOnly);
         if (dropCache) {
             for (QAction *action : actionlist)
                 if (action->objectName() == name)
@@ -1151,28 +1172,47 @@ void Phototonic::createMenus() {
     thumbsViewer->addAction(action("open"));
     thumbsViewer->addAction(action("setwallpaper"));
     thumbsViewer->addAction(action("openWithMenu"));
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(m_sortMenuAction);
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(action("cut"));
     thumbsViewer->addAction(action("copy"));
     thumbsViewer->addAction(action("paste"));
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(action("copyTo"));
     thumbsViewer->addAction(action("moveTo"));
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(action("selectAll"));
     thumbsViewer->addAction(action("invertSelection"));
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(action("batchTransform"));
 //    thumbsViewer->addAction(batchSubMenuAction);
     thumbsViewer->addAction(action("regenerateThumbnail"));
-    thumbsViewer->addAction("")->setSeparator(true);
+    { QAction *sep = new QAction(thumbsViewer); sep->setSeparator(true); thumbsViewer->addAction(sep); }
     thumbsViewer->addAction(action("removeMetadata"));
     thumbsViewer->addAction(action("moveToTrash"));
     thumbsViewer->addAction(action("delete"));
     thumbsViewer->setContextMenuPolicy(Qt::ActionsContextMenu);
 }
+
+#ifdef __amigaos4__
+// EPM: after switching layouts give the right-hand docks a sensible width (a fifth of the
+// window), otherwise they could swallow most of the window and squeeze the middle area.
+void Phototonic::epmSizeRightDocks() {
+    QTimer::singleShot(200, this, [this]() {
+        QList<QDockWidget*> docks;
+        for (QDockWidget *d : {m_thumbViewDock, imagePreviewDock, imageInfoDock, tagsDock})
+            if (d->isVisible() && !d->isFloating() && dockWidgetArea(d) == Qt::RightDockWidgetArea)
+                docks << d;
+        if (docks.isEmpty())
+            return;
+        QList<int> widths;
+        for (int i = 0; i < docks.size(); ++i)
+            widths << qMax(180, width() / 5);
+        resizeDocks(docks, widths, Qt::Horizontal);
+    });
+}
+#endif
 
 void Phototonic::createToolBars() {
 
@@ -1194,6 +1234,35 @@ void Phototonic::createToolBars() {
     myMainToolBar->addAction(action("up"));
     myMainToolBar->addAction(action("goHome"));
     myMainToolBar->addAction(action("refresh"));
+#ifdef __amigaos4__
+    // EPM: one button to switch between "picture + thumbnails" (picture in the middle,
+    // thumbnails in the Thumbs dock) and "thumbnails only" (Preview dock on the side).
+    {
+        QAction *layoutAct = new QAction(QIcon(":/images/insert-image.png"), tr("Picture + thumbnails layout"), this);
+        layoutAct->setObjectName("epmLayoutToggle");
+        layoutAct->setCheckable(true);
+        layoutAct->setChecked(Settings::thumbViewDockVisible);
+        layoutAct->setToolTip(tr("Switch between the picture + thumbnails layout\nand the thumbnails + preview layout"));
+        connect(layoutAct, &QAction::toggled, [this](bool pictureLayout) {
+            if (m_presentationMode)
+                return;
+            if (pictureLayout) {
+                m_thumbViewDock->show();     // moves the thumbnails into the dock, picture to the middle
+            } else {
+                m_thumbViewDock->hide();     // thumbnails back to the middle
+                imagePreviewDock->show();
+            }
+            epmSizeRightDocks();
+        });
+        connect(m_thumbViewDock, &QDockWidget::visibilityChanged, layoutAct, [this, layoutAct](bool visible) {
+            if (!m_presentationMode && layoutAct->isChecked() != visible) {
+                const QSignalBlocker blocker(layoutAct);
+                layoutAct->setChecked(visible);
+            }
+        });
+        myMainToolBar->addAction(layoutAct);
+    }
+#endif
 
     /* path bar */
     m_progressBarAction = myMainToolBar->addWidget(m_progressBar = new QProgressBar);
@@ -2616,8 +2685,14 @@ void Phototonic::readSettings() {
     Settings::fileSystemDockVisible = Settings::value(Settings::optionFileSystemDockVisible, true).toBool();
     Settings::bookmarksDockVisible = Settings::value(Settings::optionBookmarksDockVisible, true).toBool();
     Settings::tagsDockVisible = Settings::value(Settings::optionTagsDockVisible, true).toBool();
+#ifdef __amigaos4__
+    // EPM: first start defaults to the picture + thumbnails layout
+    Settings::imagePreviewDockVisible = Settings::value(Settings::optionImagePreviewDockVisible, false).toBool();
+    Settings::thumbViewDockVisible = Settings::value(Settings::optionThumbViewDockVisible, true).toBool();
+#else
     Settings::imagePreviewDockVisible = Settings::value(Settings::optionImagePreviewDockVisible, true).toBool();
     Settings::thumbViewDockVisible = Settings::value(Settings::optionThumbViewDockVisible, true).toBool();
+#endif
     Settings::imageInfoDockVisible = Settings::value(Settings::optionImageInfoDockVisible, true).toBool();
 
     Settings::startupDir = (Settings::StartupDir) Settings::value(Settings::optionStartupDir, Settings::RememberLastDir).toInt();
@@ -2723,7 +2798,7 @@ void Phototonic::loadShortcuts() {
     Settings::beginGroup(Settings::optionShortcuts);
     QStringList shortcuts = Settings::appSettings->childKeys();
 
-    QList<QAction*> actionlist = findChildren<QAction*>(Qt::FindDirectChildrenOnly);
+    QList<QAction*> actionlist = findChildren<QAction*>(QString(), Qt::FindDirectChildrenOnly);
     QStringList objectNames; // sanity check only
     for (QAction *action : actionlist) {
         const QString name = action->objectName();
@@ -2744,6 +2819,15 @@ void Phototonic::loadShortcuts() {
 }
 
 void Phototonic::closeEvent(QCloseEvent *event) {
+#ifdef __amigaos4__
+    // AmigaOS: the window's close gadget is the obvious "close this picture" control,
+    // so while a picture is shown it returns to the thumbnails instead of quitting.
+    if (m_presentationMode) {
+        hideViewer();
+        event->ignore();
+        return;
+    }
+#endif
     thumbsViewer->abort(true);
     writeSettings();
     hide();
@@ -2835,6 +2919,13 @@ void Phototonic::viewImage() {
     }
 }
 
+#ifdef __amigaos4__
+// EPM: dock layout before the full view opened, restored when it closes (see hideViewer).
+static bool epmPreviewWasVisible = false;
+static bool epmThumbDockWasVisible = false;
+static QByteArray epmDockState;
+#endif
+
 void Phototonic::showViewer() {
     if (imagePreviewDock->isFloating() && imagePreviewDock->isVisible()) {
         if (Settings::isFullScreen) {
@@ -2845,6 +2936,11 @@ void Phototonic::showViewer() {
         return;
     }
     if (!m_presentationMode) {
+#ifdef __amigaos4__
+        epmPreviewWasVisible = imagePreviewDock->isVisible();
+        epmThumbDockWasVisible = m_thumbViewDock->isVisible();
+        epmDockState = saveState();
+#endif
         m_presentationMode = true;
 //        Settings::setValue("Geometry", saveGeometry());
 //        Settings::setValue("WindowState", saveState());
@@ -3098,6 +3194,34 @@ void Phototonic::hideViewer() {
         imageViewer->clearImage();
     thumbsViewer->setFocus(Qt::OtherFocusReason);
     setContextMenuPolicy(Qt::DefaultContextMenu);
+#ifdef __amigaos4__
+    // EPM: on AmigaOS the docks' visibility signals arrive late, which could leave the
+    // picture in the main area and the thumbnails squeezed into a "Thumbs" dock.
+    // Put back exactly the layout that was there before the full view opened.
+    QTimer::singleShot(150, this, [this]() {
+        if (m_presentationMode)
+            return;
+        if (!epmThumbDockWasVisible) {
+            m_thumbViewDock->hide();
+            Settings::thumbViewDockVisible = false;
+            if (m_centralLayout->indexOf(thumbsViewer) < 0)
+                m_centralLayout->addWidget(thumbsViewer);
+            m_centralLayout->setCurrentWidget(thumbsViewer);
+        }
+        if (epmPreviewWasVisible) {
+            if (imagePreviewDock->widget() != imageViewer) {
+                m_centralLayout->removeWidget(imageViewer);
+                imagePreviewDock->setWidget(imageViewer);
+            }
+            imagePreviewDock->show();
+            Settings::imagePreviewDockVisible = true;
+        }
+        if (!epmDockState.isEmpty())
+            restoreState(epmDockState);   // dock sizes as they were
+        thumbsViewer->loadVisibleThumbs();
+        thumbsViewer->setFocus(Qt::OtherFocusReason);
+    });
+#endif
 }
 
 void Phototonic::dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString copyMoveDirPath) {

@@ -555,7 +555,7 @@ template <typename Ev2D> static void writeBack(Ev2D &data, Metadata::DataPair ne
             if (value == *cit) // this is not supposed to happen
                 qWarning() << "errr… WHAT?!";
             if (md->setValue(cit->toStdString()))
-                qWarning() << "could not set" << cit.key() << "from" << md->toString() << " to " << *cit;
+                qWarning() << "could not set" << cit.key() << "from" << QString::fromStdString(md->toString()) << " to " << *cit;
             newData.erase(cit); // we've stored this pair now - or ultimately failed because of invalid form…
             ++md;
         }

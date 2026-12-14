@@ -22,12 +22,20 @@
 class CropRubberBand;
 class QMovie;
 class QThread;
+#include <QAction>
+#include <QMenu>
 #include <QLabel>
+#ifdef PHOTOTONIC_NO_GL
+#include <QWidget>
+typedef QWidget ImageViewerBase;
+#else
 #include <QOpenGLWidget>
+typedef QOpenGLWidget ImageViewerBase;
+#endif
 #include <QPointer>
 #include <QTransform>
 
-class ImageViewer : public QOpenGLWidget {
+class ImageViewer : public ImageViewerBase {
 Q_OBJECT
 
 public:

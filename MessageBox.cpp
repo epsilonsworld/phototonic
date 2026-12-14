@@ -122,7 +122,17 @@ void MessageBox::about() {
                           "<a href=\"https://github.com/luebking/phototonic\">" + tr("Home page and bug reports") + "</a>"
                           "<dl><dt>Copyright</dt><dd>"
                           "&copy;2013-2018 Ofer Kashayov<br>"
-                          "&copy;2024-2026 Thomas Lübking</dd></dl>"
+                          "&copy;2024-2026 Thomas Lübking</dd>"
+#ifdef __amigaos4__
+                          "<dt>AmigaOS 4 port</dt><dd>"
+                          "Steven \"Epsilon\" Jeffery &ndash; "
+                          "<a href=\"https://epsilonsworld.com\">epsilonsworld.com</a><br>"
+#ifdef __SPE__
+                          "AmigaOne A1222 (SPE) build<br>"
+#endif
+                          "Qt 6 for AmigaOS by alfkil &middot; clib4 by AmigaLabs</dd>"
+#endif
+                          "</dl>"
                         + "<br><p>Using Qt v" + QT_VERSION_STR
                         + "<hr>Phototonic is licensed under the GNU General Public License v3&nbsp;</p>"
                         + tr("Special thanks to our contributers.");

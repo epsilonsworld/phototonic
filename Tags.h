@@ -23,6 +23,8 @@ class QTabBar;
 class QListWidget;
 class QListWidgetItem;
 
+#include <QAction>
+#include <QMenu>
 #include <QWidget>
 
 

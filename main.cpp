@@ -18,6 +18,25 @@
 
 #include "Phototonic.h"
 #include <QApplication>
+#ifdef __amigaos4__
+#include <unistd.h>   // clib4: enableUnixPaths()
+#include <proto/dos.h>
+#include <QFontDatabase>
+#include <QFont>
+#include <QProxyStyle>
+#include <QStyleOption>
+// Selected icons are normally tinted with the highlight colour, which makes a selected
+// photo thumbnail look discoloured. Keep the photo's own colours; the view still
+// draws its selection highlight around/behind it.
+class NoIconTintStyle : public QProxyStyle {
+public:
+    QPixmap generatedIconPixmap(QIcon::Mode mode, const QPixmap &pixmap, const QStyleOption *opt) const override {
+        if (mode == QIcon::Selected || mode == QIcon::Active)
+            return pixmap;
+        return QProxyStyle::generatedIconPixmap(mode, pixmap, opt);
+    }
+};
+#endif
 #include <QCommandLineParser>
 #include <QDir>
 #include <QFile>
@@ -46,8 +65,80 @@ static void sighandler(int signum) {
 }
 #endif
 
+#ifdef __amigaos4__
+// AmigaOS 4: ask for a large stack (Qt needs it) and give the program a version string
+static const char __attribute__((used)) amiga_stack_cookie[] = "$STACK:2000000";
+static const char __attribute__((used)) amiga_version[] = "$VER: Phototonic 3.3 AmigaOS4 port (13.12.2026) EPM test build";
+#endif
+
+#ifdef __amigaos4__
+#include <QPluginLoader>
+#include <QJsonObject>
+#include <qpa/qplatformintegrationplugin.h>
+#include <cstdio>
+// EPM diagnostic: set EPM_DIAG=1 to print how the static Qt platform plugin is found,
+// EPM_DIAG=2 to also try creating it. Remove once the A1222 start-up problem is solved.
+static void epmDiag()
+{
+    const QByteArray level = qgetenv("EPM_DIAG");
+    if (level.isEmpty()) return;
+    const QList<QStaticPlugin> plugins = QPluginLoader::staticPlugins();
+    fprintf(stderr, "EPM_DIAG: %d static plugins\n", (int)plugins.size());
+    for (const QStaticPlugin &p : plugins) {
+        const QJsonObject md = p.metaData();
+        const QByteArray iid = md.value(QLatin1String("IID")).toString().toLatin1();
+        const QByteArray cls = md.value(QLatin1String("className")).toString().toLatin1();
+        fprintf(stderr, "EPM_DIAG: plugin %s (%s)\n", cls.constData(), iid.constData());
+        if (!iid.contains("QPlatformIntegrationFactoryInterface")) continue;
+        QObject *o = p.instance();
+        fprintf(stderr, "EPM_DIAG:   instance=%p class=%s\n", (void *)o,
+                o ? o->metaObject()->className() : "(null)");
+        QPlatformIntegrationPlugin *f = qobject_cast<QPlatformIntegrationPlugin *>(o);
+        fprintf(stderr, "EPM_DIAG:   qobject_cast=%p\n", (void *)f);
+        if (f && level == "2") {
+            QPlatformIntegration *pi = f->create(QStringLiteral("amiga"), QStringList());
+            fprintf(stderr, "EPM_DIAG:   create(amiga)=%p\n", (void *)pi);
+        }
+    }
+    fprintf(stderr, "EPM_DIAG: done, starting QApplication\n");
+}
+#endif
+
 int main(int argc, char *argv[]) {
+#ifdef __amigaos4__
+    epmDiag();
+    // The Qt port uses Unix-style paths ("/Volume/Dir"); without this clib4 treats "/" as
+    // AmigaDOS "parent directory", so drives, folders and the font directory can't be opened.
+    enableUnixPaths();
+    // No "Please insert volume" requesters when Qt probes paths that don't exist;
+    // the call simply fails instead (Phototonic shows its own error messages).
+    if (qgetenv("EPM_NOPROCWIN").isEmpty())   // EPM_NOPROCWIN=1 keeps requesters (diagnostic)
+        IDOS->SetProcWindow((APTR)-1);
+    // EPM: give Qt real places for its cache and temporary files. Without a home: assign
+    // the thumbnail cache ($HOME/.cache/thumbnails) could never be written, so every
+    // folder visit decoded every photo again. Cache lives next to the program.
+    if (qgetenv("XDG_CACHE_HOME").isEmpty())
+        qputenv("XDG_CACHE_HOME", "/PROGDIR/Cache");
+    if (qgetenv("TMPDIR").isEmpty())
+        qputenv("TMPDIR", "/T");
+#endif
     QApplication QApp(argc, argv);
+#ifdef __amigaos4__
+    QApplication::setStyle(new NoIconTintStyle);
+    // AmigaOS: Qt finds no system TrueType fonts, so use the DejaVu fonts built into the program
+    {
+        int id = QFontDatabase::addApplicationFont(":/amigafonts/DejaVuSans.ttf");
+        QFontDatabase::addApplicationFont(":/amigafonts/DejaVuSans-Bold.ttf");
+        if (id >= 0) {
+            const QStringList fams = QFontDatabase::applicationFontFamilies(id);
+            if (!fams.isEmpty()) {
+                QFont f(fams.first());
+                f.setPointSize(10);
+                QApplication::setFont(f);
+            }
+        }
+    }
+#endif
     QLocale locale = QLocale::system();
     QCoreApplication::setApplicationVersion(VERSION);
 

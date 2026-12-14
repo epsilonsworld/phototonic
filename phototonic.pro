@@ -30,6 +30,10 @@ DEPENDPATH += $$MINGWEXIVPATH/include
 
 PRE_TARGETDEPS += $$MINGWEXIVPATH/lib/libexiv2.a $$MINGWEXIVPATH/lib/libexpat.a $$MINGWEXIVPATH/lib/libz.a
 }
+else:amiga {
+LIBS += -lexiv2 -lexpat -lz -lpthread
+nogl { DEFINES += PHOTOTONIC_NO_GL }
+}
 else: LIBS += -L/usr/local/lib -lexiv2
 QT += widgets openglwidgets
 QMAKE_CXXFLAGS += $$(CXXFLAGS)
@@ -98,3 +102,13 @@ TRANSLATIONS =  translations/phototonic.ts \
                 translations/phototonic_uk.ts \
                 translations/phototonic_zh.ts \
                 translations/phototonic_zh_TW.ts
+
+amiga {
+    QT += gui-private
+    # Slim Qt build for EPM: none of the network/ICU/SSL/XML libraries are used
+    QMAKE_LIBS = -lpthread -latomic
+    QMAKE_LIBS += $$(EPM_EXTRA_LIBS)   # SPE toolchain (GCC 8): -lstdc++fs for exiv2
+    RESOURCES += amiga/amigafonts.qrc
+    INCLUDEPATH += $$(EPM_SDK)/local/clib4/include
+    LIBS += -L$$(EPM_SDK)/local/clib4/lib -L$$(EPM_STUBS)
+}

@@ -251,6 +251,9 @@ private:
 
     void createMenus();
 
+    #ifdef __amigaos4__
+    void epmSizeRightDocks();
+#endif
     void createToolBars();
 
     void createFileSystemDock();
