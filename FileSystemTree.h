@@ -21,6 +21,7 @@
 
 class QFileSystemModel;
 #include <QTreeView>
+#include <QUrl>
 
 
 class FileSystemTree : public QTreeView {
@@ -39,6 +40,7 @@ protected:
 
 signals:
     void dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString cpMvDirPath);
+    void externalDrop(QList<QUrl> urls);   // EPM: files from another program (e.g. Workbench)
 
 private:
     QModelIndex dndOrigSelection;

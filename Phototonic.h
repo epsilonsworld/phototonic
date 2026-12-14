@@ -34,6 +34,7 @@ class QProgressBar;
 class QStackedLayout;
 class QToolButton;
 
+#include <QUrl>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -56,6 +57,8 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;   // EPM: drops from other programs
+    void dropEvent(QDropEvent *event) override;
     bool eventFilter(QObject *o, QEvent *e) override;
 
 public slots:
@@ -66,6 +69,7 @@ private slots:
     void showViewer();
     void hideViewer();
     void dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString copyMoveDirPath);
+    void externalDrop(QList<QUrl> urls);
     void sortThumbnails();
     void setFileListMode(bool on);
 

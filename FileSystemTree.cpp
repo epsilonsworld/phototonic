@@ -73,6 +73,10 @@ void FileSystemTree::dropEvent(QDropEvent *event) {
         bool dirOp = (event->source()->metaObject()->className() == fileSystemTreeStr);
         emit dropOp(event->modifiers(), dirOp, event->mimeData()->urls().at(0).toLocalFile());
         setCurrentIndex(dndOrigSelection);
+    } else if (event->mimeData()->hasUrls()) {   // EPM: from another program (e.g. Workbench)
+        event->acceptProposedAction();
+        emit externalDrop(event->mimeData()->urls());
+        setCurrentIndex(dndOrigSelection);
     }
 }
 

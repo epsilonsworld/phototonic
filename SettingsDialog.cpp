@@ -41,8 +41,15 @@
 
 
 QStringList SettingsDialog::defaultImageToolActions() {
+#ifdef __amigaos4__
+    // EPM: a shorter set that fits under a picture: browse, turn, save or cancel, zoom, edit
+    const QString amigaTools(
+        "prevImage,nextImage,|,rotateLeft,rotateRight,flipH,flipV,|,save,cancelChanges,|,"
+        "zoomIn,zoomOut,resetZoom,origZoom,|,crop,colors,moveToTrash");
+    return amigaTools.split(',');
+#endif
     const QString defaultTools(
-        "prevImage,nextImage,firstImage,lastImage,toggleSlideShow,|,save,saveAs,moveToTrash,delete,"
+        "prevImage,nextImage,firstImage,lastImage,toggleSlideShow,|,save,cancelChanges,saveAs,moveToTrash,delete,"
         "|,zoomIn,zoomOut,resetZoom,origZoom,rotateRight,rotateLeft,rotateMouse,flipH,flipV,|,"
         "resize,crop,blackout,cartouche,annotate,colors");
     return defaultTools.split(',');

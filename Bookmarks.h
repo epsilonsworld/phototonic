@@ -20,6 +20,7 @@
 #define BOOKMARKS_H
 
 #include <QTreeWidget>
+#include <QUrl>
 
 class BookMarks : public QTreeWidget {
 Q_OBJECT
@@ -50,6 +51,7 @@ protected:
 signals:
 
     void dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString cpMvDirPath);
+    void externalDrop(QList<QUrl> urls);   // EPM: files from another program (e.g. Workbench)
 };
 
 #endif // BOOKMARKS_H

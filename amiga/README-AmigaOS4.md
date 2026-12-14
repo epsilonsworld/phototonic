@@ -41,6 +41,16 @@ configure scripts used to build Qt.
 
 Setting the environment variable `EPM_DRAGDBG` prints drag-and-drop diagnostics to the Shell.
 
+### Test 14 additions
+- Lossless JPEG rotation on Save Changes (`amiga/epmjpeg.cpp`, using `amiga/transupp.c` from
+  libjpeg-turbo 2.1.1, IJG licence; it links against the libjpeg inside Qt's JPEG plugin, so set
+  `EPM_JPEG_SRC=<amiga-qt6>/src/3rdparty/libjpeg/src`). Exif orientation set to normal, thumbnail turned.
+- Cancel Changes button; viewer toolbar on by default with a shorter button set.
+- Drops from Workbench (drawers open, files copied into tree folders, drawers become bookmarks).
+- Amiga-style tree and path bar (`amiga/epmpath.cpp`): volumes as `Work:` with drive icons, paths
+  shown and typed as `Work:Photos`, assigns resolved by AmigaDOS.
+- Saving no longer fails with "Failed to save image" (a QImageReader kept the file open).
+
 ## Building
 
 Cross-compiled on Linux:

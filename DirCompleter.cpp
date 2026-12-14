@@ -18,6 +18,9 @@
 
 #include <QFileSystemModel>
 #include "DirCompleter.h"
+#ifdef __amigaos4__
+#include "amiga/epmpath.h"
+#endif
 
 DirCompleter::DirCompleter(QObject *parent, QFileSystemModel *model) : QCompleter(parent)
 {
@@ -26,7 +29,12 @@ DirCompleter::DirCompleter(QObject *parent, QFileSystemModel *model) : QComplete
 
 QString DirCompleter::pathFromIndex(const QModelIndex &index) const
 {
+#ifdef __amigaos4__
+    const QString p = EpmPath::toAmiga(QCompleter::pathFromIndex(index));
+    return p.endsWith(':') ? p : p + "/";
+#else
     return QCompleter::pathFromIndex(index) + "/";
+#endif
 }
 
 QStringList DirCompleter::splitPath(const QString &path) const
@@ -34,5 +42,9 @@ QStringList DirCompleter::splitPath(const QString &path) const
     if (path.startsWith("~")) {
         return QCompleter::splitPath(QString(path).replace(0, 1, QDir::homePath()));
     }
+#ifdef __amigaos4__
+    if (path.contains(':'))
+        return QCompleter::splitPath(EpmPath::fromAmiga(path, false) + (path.endsWith('/') || path.endsWith(':') ? "/" : ""));
+#endif
     return QCompleter::splitPath(path);
 }

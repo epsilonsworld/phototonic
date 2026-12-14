@@ -33,6 +33,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMimeData>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QMouseEvent>
 #include <QMovie>
 #include <QProcess>
@@ -77,6 +79,12 @@
 #include "RenameDialog.h"
 #include "ResizeDialog.h"
 #include "Settings.h"
+#ifdef __amigaos4__
+#include "amiga/epmpath.h"
+#define EPM_SHOWPATH(p) EpmPath::toAmiga(p)
+#else
+#define EPM_SHOWPATH(p) (p)
+#endif
 #include "SettingsDialog.h"
 #include "Tags.h"
 #include "ThumbsViewer.h"
@@ -95,6 +103,7 @@ static QString localFile(const QString &fileOrUrl) {
 }
 
 Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filter, QWidget *parent) : QMainWindow(parent) {
+    setAcceptDrops(true);   // EPM: drawers and pictures dropped from Workbench
     imageViewer = nullptr;
     m_presentationMode = false;
 #ifdef __amigaos4__
@@ -107,7 +116,11 @@ Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filt
     Settings::appSettings = new QSettings("phototonic", "phototonic");
 #endif
 
+#ifdef __amigaos4__
+    fileSystemModel = new EpmFileSystemModel(this);   // EPM: volumes shown as "Work:" with drive icons
+#else
     fileSystemModel = new QFileSystemModel(this);
+#endif
     fileSystemModel->setFilter(QDir::AllDirs | QDir::Dirs | QDir::NoDotAndDotDot);
     fileSystemModel->setOptions(QFileSystemModel::DontWatchForChanges);
     fileSystemModel->setIconProvider(new IconProvider);
@@ -339,7 +352,7 @@ void Phototonic::setCurrentFileOrDirectory(const QString &path) {
     } else if (info.exists()) {
         showViewer();
         imageViewer->loadImage(info.absoluteFilePath());
-        setWindowTitle(info.absoluteFilePath() + " - Phototonic");
+        setWindowTitle(EPM_SHOWPATH(info.absoluteFilePath()) + " - Phototonic");
         if (Settings::currentDirectory != info.absolutePath())
             goTo(info.absolutePath());
         thumbsViewer->setCurrentIndex(info.absoluteFilePath());
@@ -449,12 +462,15 @@ void Phototonic::createImageViewer() {
         if (thumbsViewer->selectionModel()->selectedIndexes().size() < 1)
             thumbsViewer->setCurrentIndex(imageViewer->fullImagePath);
     });
+    // EPM: drop the cached thumbnail first, so the saved (e.g. rotated) picture is shown
+    connect(imageViewer, &ImageViewer::imageSaved, thumbsViewer, [](const QString &path) { ThumbsViewer::removeFromCache(path); });
     connect(imageViewer, &ImageViewer::imageSaved, thumbsViewer, &ThumbsViewer::updateThumbnail);
     m_editSteps = 0;
     connect(imageViewer, &ImageViewer::imageEdited, [this](bool yes) {
         m_editSteps = yes ? m_editSteps+1 : 0;
         m_saveAction->setEnabled(m_editSteps);
         m_saveAsAction->setEnabled(m_editSteps);
+        action("cancelChanges")->setEnabled(m_editSteps);
     });
 
     QMenu *contextMenu = new QMenu(imageViewer);
@@ -479,6 +495,7 @@ void Phototonic::createImageViewer() {
     imageViewer->addAction(action("letterbox"));
     imageViewer->addAction(action("resize"));
     imageViewer->addAction(action("save"));
+    imageViewer->addAction(action("cancelChanges"));
     imageViewer->addAction(action("saveAs"));
     imageViewer->addAction(action("copyImage"));
     imageViewer->addAction(action("pasteImage"));
@@ -559,6 +576,7 @@ void Phototonic::createImageViewer() {
     menu->addAction(action("copyTo"));
     menu->addAction(action("moveTo"));
     menu->addAction(action("save"));
+    menu->addAction(action("cancelChanges"));
     menu->addAction(action("saveAs"));
     menu->addAction(action("rename"));
     menu->addSeparator();
@@ -688,6 +706,21 @@ void Phototonic::createActions() {
     m_saveAction = MAKE_ACTION(tr("Save"), "save", "Ctrl+S");
     SET_ICON(document-save);
     action->setEnabled(false);
+
+#ifdef __amigaos4__
+    m_saveAction->setText(tr("Save Changes"));
+#endif
+    // EPM: throw away unsaved rotation, flips and edits of the picture in the viewer
+    MAKE_ACTION_NOSC(tr("Cancel Changes"), "cancelChanges");
+    SET_ICON(edit-undo);
+    action->setEnabled(false);
+    connect(action, &QAction::triggered, this, [this]() {
+        imageViewer->discardChanges();
+        m_editSteps = 0;
+        m_saveAction->setEnabled(false);
+        m_saveAsAction->setEnabled(false);
+        this->action("cancelChanges")->setEnabled(false);
+    });
 
     m_saveAsAction = MAKE_ACTION_NOSC(tr("Save As"), "saveAs");
     SET_ICON(document-save-as);
@@ -1459,6 +1492,7 @@ void Phototonic::createFileSystemDock() {
     connect(fileSystemTree, &FileSystemTree::clicked, this, [this]() { goTo(getSelectedPath()); });
     connect(fileSystemModel, &QFileSystemModel::rowsRemoved, this, &Phototonic::checkDirState);
     connect(fileSystemTree, &FileSystemTree::dropOp, this, &Phototonic::dropOp);
+    connect(fileSystemTree, &FileSystemTree::externalDrop, this, &Phototonic::externalDrop);
 
     QVBoxLayout *mainLayout = new QVBoxLayout;
     mainLayout->setContentsMargins(0, 0, 0, 0);
@@ -1478,6 +1512,10 @@ void Phototonic::createFileSystemDock() {
                     fileSystemTree->hideColumn(i);
                 }
                 fileSystemModel->setRootPath("/");
+#ifdef __amigaos4__
+                // EPM: start the tree at the volumes; no "/" entry and no "/Work" duplicates
+                fileSystemTree->setRootIndex(fileSystemModel->index("/"));
+#endif
                 fileSystemTree->setCurrentIndex(fileSystemModel->index(Settings::currentDirectory));
                 fileSystemTree->scrollTo(fileSystemModel->index(Settings::currentDirectory));
                 connect(fileSystemTree->selectionModel(), SIGNAL(selectionChanged(QItemSelection, QItemSelection)), this, SLOT(updateActions()) );
@@ -1503,6 +1541,7 @@ void Phototonic::createBookmarksDock() {
     });
     connect(bookmarks, &BookMarks::itemClicked, [this](QTreeWidgetItem *item, int col) { goTo(item->toolTip(col)); });
     connect(action("removeBookmark"), SIGNAL(triggered()), bookmarks, SLOT(removeBookmark()));
+    connect(bookmarks, &BookMarks::externalDrop, this, &Phototonic::externalDrop);
     connect(bookmarks, SIGNAL(dropOp(Qt::KeyboardModifiers, bool, QString)),
             this, SLOT(dropOp(Qt::KeyboardModifiers, bool, QString)));
 
@@ -2034,6 +2073,7 @@ void Phototonic::rotate(int deg) {
     m_editSteps = qMax(0, m_editSteps + (rotation ? 1 : -1));
     m_saveAction->setEnabled(m_editSteps);
     m_saveAsAction->setEnabled(m_editSteps);
+    action("cancelChanges")->setEnabled(m_editSteps);
 }
 
 void Phototonic::flipVertical() {
@@ -2041,6 +2081,7 @@ void Phototonic::flipVertical() {
     m_editSteps = qMax(0, m_editSteps + (flips ? 1 : -1));
     m_saveAction->setEnabled(m_editSteps);
     m_saveAsAction->setEnabled(m_editSteps);
+    action("cancelChanges")->setEnabled(m_editSteps);
 }
 
 void Phototonic::flipHorizontal() {
@@ -2048,6 +2089,7 @@ void Phototonic::flipHorizontal() {
     m_editSteps = qMax(0, m_editSteps + (flips ? 1 : -1));
     m_saveAction->setEnabled(m_editSteps);
     m_saveAsAction->setEnabled(m_editSteps);
+    action("cancelChanges")->setEnabled(m_editSteps);
 }
 
 void Phototonic::cropImage() {
@@ -2479,13 +2521,18 @@ void Phototonic::goPathBarDir() {
         job->startCommand(command);
         return;
     }
-    if (!isReadableDir(pathLineEdit->text())) {
+#ifdef __amigaos4__
+    const QString typedPath = EpmPath::fromAmiga(pathLineEdit->text());   // EPM: "Work:Photos"
+#else
+    const QString typedPath = pathLineEdit->text();
+#endif
+    if (!isReadableDir(typedPath)) {
         MessageBox(this).critical(tr("Error"), tr("Invalid Path: %1").arg(pathLineEdit->text()));
-        pathLineEdit->setText(Settings::currentDirectory);
+        pathLineEdit->setText(EPM_SHOWPATH(Settings::currentDirectory));
         return;
     }
     thumbsViewer->setFocus(Qt::OtherFocusReason);
-    goTo(pathLineEdit->text());
+    goTo(typedPath);
 }
 
 void Phototonic::updateActions() {
@@ -2676,11 +2723,32 @@ void Phototonic::readSettings() {
     Settings::showImageName = Settings::value(Settings::optionShowImageName, false).toBool();
     Settings::smallToolbarIcons = Settings::value(Settings::optionSmallToolbarIcons, true).toBool();
     Settings::hideDockTitlebars = Settings::value(Settings::optionHideDockTitlebars, false).toBool();
+#ifdef __amigaos4__
+    Settings::showViewerToolbar = Settings::value(Settings::optionShowViewerToolbar, true).toBool();   // EPM: on by default
+#else
     Settings::showViewerToolbar = Settings::value(Settings::optionShowViewerToolbar, false).toBool();
+#endif
     Settings::setWindowIcon = Settings::value(Settings::optionSetWindowIcon, false).toBool();
     Settings::upscalePreview = Settings::value(Settings::optionUpscalePreview, false).toBool();
     Settings::dupeAccuracy = Settings::value("DuplicateHistogramProximity", 60).toInt();
     Settings::imageToolActions = Settings::value("ImageToolActions", SettingsDialog::defaultImageToolActions()).toStringList();
+#ifdef __amigaos4__
+    // EPM: older settings: the long upstream list doesn't fit under a picture; use the short one
+    {
+        const QString upstream = "prevImage,nextImage,firstImage,lastImage,toggleSlideShow,|,save,saveAs,moveToTrash,delete,"
+                                 "|,zoomIn,zoomOut,resetZoom,origZoom,rotateRight,rotateLeft,rotateMouse,flipH,flipV,|,"
+                                 "resize,crop,blackout,cartouche,annotate,colors";
+        QString stored = Settings::imageToolActions.join(',');
+        stored.replace(",cancelChanges", "");
+        if (stored == upstream)
+            Settings::imageToolActions = SettingsDialog::defaultImageToolActions();
+    }
+    // EPM: make sure Save Changes and Cancel Changes are on the viewer toolbar
+    if (!Settings::imageToolActions.contains("save"))
+        Settings::imageToolActions.prepend("save");
+    if (!Settings::imageToolActions.contains("cancelChanges"))
+        Settings::imageToolActions.insert(Settings::imageToolActions.indexOf("save") + 1, "cancelChanges");
+#endif
     Settings::alwaysUseExifThumb = Settings::value("AlwaysUseExifThumb", false).toBool();
 
     // meehh
@@ -3292,6 +3360,71 @@ void Phototonic::dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString copyM
     thumbsViewer->loadVisibleThumbs();
 }
 
+// EPM: files or drawers dropped from another program (Workbench icons, for instance).
+// Onto a folder in the tree or onto a bookmark: the files are copied there (never moved).
+// Drawers dropped on the bookmarks list with no bookmark under the pointer become bookmarks.
+void Phototonic::externalDrop(QList<QUrl> urls) {
+    QApplication::restoreOverrideCursor();
+    QString destDir;
+    const bool fromBookmarks = (QObject::sender() == bookmarks);
+    if (fromBookmarks) {
+        if (!bookmarks->currentItem()) {
+            for (const QUrl &u : urls) {
+                if (u.isLocalFile() && QFileInfo(u.toLocalFile()).isDir())
+                    addBookmark(u.toLocalFile());
+            }
+            return;
+        }
+        destDir = bookmarks->currentItem()->toolTip(0);
+    } else {
+        destDir = getSelectedPath();
+    }
+
+    QStringList files;
+    for (const QUrl &u : urls) {
+        if (u.isLocalFile() && QFileInfo(u.toLocalFile()).isFile())
+            files << u.toLocalFile();
+    }
+    if (files.isEmpty()) {
+        if (!urls.isEmpty() && urls.first().isLocalFile() && QFileInfo(urls.first().toLocalFile()).isDir())
+            goTo(urls.first().toLocalFile());   // a drawer dropped on the tree: open it
+        return;
+    }
+    if (!isWritableDir(destDir)) {
+        MessageBox(this).critical(tr("Error"), tr("Can not copy images to this directory."));
+        return selectCurrentViewDir();
+    }
+
+    int copied = 0;
+    for (const QString &src : files) {
+        if (QFileInfo(src).absolutePath() == destDir)
+            continue;
+        QString dst = destDir + QDir::separator() + QFileInfo(src).fileName();
+        if (CopyOrMove::file(src, dst, true))
+            ++copied;
+    }
+    setStatus(tr("Copied %n image(s)", "", copied));
+    if (destDir == Settings::currentDirectory)
+        refreshThumbs(false);
+}
+
+void Phototonic::dragEnterEvent(QDragEnterEvent *event) {
+    if (!event->source() && event->mimeData()->hasUrls())
+        event->acceptProposedAction();
+}
+
+// EPM: a drawer or picture dropped on the thumbnails or the viewer: show that drawer
+void Phototonic::dropEvent(QDropEvent *event) {
+    if (event->source() || !event->mimeData()->hasUrls())
+        return;
+    const QUrl u = event->mimeData()->urls().first();
+    if (!u.isLocalFile())
+        return;
+    const QFileInfo fi(u.toLocalFile());
+    event->acceptProposedAction();
+    goTo(fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath());
+}
+
 void Phototonic::selectCurrentViewDir() {
     QModelIndex idx = fileSystemModel->index(Settings::currentDirectory);
     if (idx.isValid()) {
@@ -3361,7 +3494,7 @@ void Phototonic::reloadThumbs() {
         if (Settings::setWindowIcon && !m_presentationMode) {
             setWindowIcon(QApplication::windowIcon());
         }
-        pathLineEdit->setText(Settings::currentDirectory);
+        pathLineEdit->setText(EPM_SHOWPATH(Settings::currentDirectory));
         addPathHistoryRecord(Settings::currentDirectory);
         if (currentHistoryIdx > 0) {
             m_goBackAction->setEnabled(true);
@@ -3425,11 +3558,11 @@ void Phototonic::setImageViewerWindowTitle() {
 void Phototonic::setThumbsViewerWindowTitle() {
 
     if (m_findDupesAction->isChecked()) {
-        setWindowTitle(tr("Duplicate images in %1").arg(Settings::currentDirectory) + " - Phototonic");
+        setWindowTitle(tr("Duplicate images in %1").arg(EPM_SHOWPATH(Settings::currentDirectory)) + " - Phototonic");
     } else if (Settings::isFileListLoaded) {
         setWindowTitle(tr("Files List") + " - Phototonic");
     } else {
-        setWindowTitle(Settings::currentDirectory + " - Phototonic");
+        setWindowTitle(EPM_SHOWPATH(Settings::currentDirectory) + " - Phototonic");
     }
 }
 
@@ -3808,8 +3941,13 @@ void Phototonic::positionImageToolbar() {
         }
     }
 
+#ifdef __amigaos4__
+    // EPM: never wider than the picture area (the rest goes behind the toolbar's ">>" button)
+    if (m_imageToolBar->orientation() == Qt::Horizontal && m_imageToolBar->width() > imageViewer->width() - 8)
+        m_imageToolBar->resize(qMax(64, imageViewer->width() - 8), m_imageToolBar->height());
+#endif
     if (m_imageToolBar->orientation() == Qt::Horizontal)
-        m_imageToolBar->move((imageViewer->width() - m_imageToolBar->width())/2,
+        m_imageToolBar->move(qMax(0, (imageViewer->width() - m_imageToolBar->width())/2),
                               imageViewer->height() - 2*m_imageToolBar->height());
     else
         m_imageToolBar->move(imageViewer->width() - 2*m_imageToolBar->width(),

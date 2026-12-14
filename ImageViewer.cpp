@@ -49,6 +49,9 @@
 #include "MessageBox.h"
 #include "MetadataCache.h"
 #include "Settings.h"
+#ifdef __amigaos4__
+#include "amiga/epmjpeg.h"
+#endif
 
 
 #define CLIPBOARD_IMAGE_NAME "clipboard.png"
@@ -1406,15 +1409,58 @@ void ImageViewer::slideImage(QPoint delta) {
     }
 }
 
+void ImageViewer::discardChanges() {
+    m_rotation = 0;
+    m_flip = Qt::Orientations();
+    m_edited = false;
+    reload();
+    setFeedback(tr("Changes discarded."));
+}
+
 void ImageViewer::saveImage() {
     if (newImage) {
         saveImageAs();
         return;
     }
 
+#ifdef __amigaos4__
+    // EPM: a JPEG that was only turned or mirrored is saved losslessly (as jpegtran does):
+    // no new JPEG compression, Exif kept, orientation set to normal, thumbnail updated.
+    {
+        const int rotation = ((qRound(m_rotation) % 360) + 360) % 360;
+        const QString fmt = QString::fromLatin1(QImageReader(fullImagePath).format()).toLower();
+        if (!batchMode && !m_edited && !(rotation % 90) && (fmt == "jpeg" || fmt == "jpg")) {
+            QTransform user;
+            user.scale(m_flip & Qt::Horizontal ? -1 : 1, m_flip & Qt::Vertical ? -1 : 1);
+            user.rotate((m_flip == Qt::Horizontal || m_flip == Qt::Vertical) ? 360 - rotation : rotation);
+            QTransform total = user;
+            if (Settings::exifRotationEnabled)   // the file's own Exif orientation, as shown
+                total = Metadata::transformation(fullImagePath) * user;
+            QString savePath = fullImagePath;
+            if (!Settings::saveDirectory.isEmpty())
+                savePath = QDir(Settings::saveDirectory).filePath(QFileInfo(fullImagePath).fileName());
+            QString why;
+            setFeedback(tr("Saving..."));
+            if (EpmJpeg::transformFile(fullImagePath, savePath, total, &why)) {
+                Metadata::forget(fullImagePath);
+                m_rotation = 0;
+                m_flip = Qt::Orientations();
+                m_edited = false;
+                reload();
+                setFeedback(tr("Image saved (lossless)."));
+                emit imageSaved(savePath);
+                return;
+            }
+            qWarning("Lossless save not possible (%s); saving normally", why.toLocal8Bit().constData());
+        }
+    }
+#endif
+
     setFeedback(tr("Saving..."));
 
-    QImageReader imageReader(fullImagePath);
+    // EPM: only ask for the format; a QImageReader left open keeps the file open, and
+    // AmigaOS then refuses to write a new file over it ("Failed to save image")
+    const QByteArray imageFormat = QImageReader(fullImagePath).format();
     QString savePath = fullImagePath;
     if (!Settings::saveDirectory.isEmpty()) {
         QDir saveDir(Settings::saveDirectory);
@@ -1433,7 +1479,7 @@ void ImageViewer::saveImage() {
             matrix.rotate((m_flip == Qt::Horizontal || m_flip == Qt::Vertical) ? 360-rotation : rotation);
         viewerImage = viewerImage.transformed(matrix);
     }
-    if (!viewerImage.save(savePath, imageReader.format().toUpper(), Settings::defaultSaveQuality)) {
+    if (!viewerImage.save(savePath, imageFormat.toUpper(), Settings::defaultSaveQuality)) {
         return MessageBox(this).critical(tr("Error"), tr("Failed to save image."));
     }
 

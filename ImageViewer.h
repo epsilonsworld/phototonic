@@ -105,6 +105,7 @@ public slots:
     void lockZoom(bool);
     void monitorCursorState();
     void saveImage();
+    void discardChanges();   // EPM: undo unsaved rotation/flips/edits
     void saveImageAs();
     void copyImage();
     void pasteImage();

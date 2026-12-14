@@ -85,6 +85,9 @@ void BookMarks::dropEvent(QDropEvent *event) {
         if (event->mimeData()->hasUrls())
             path = event->mimeData()->urls().at(0).toLocalFile();
         emit dropOp(event->modifiers(), dirOp, path);
+    } else if (event->mimeData()->hasUrls()) {   // EPM: from another program (e.g. Workbench)
+        event->acceptProposedAction();
+        emit externalDrop(event->mimeData()->urls());
     }
 }
 
