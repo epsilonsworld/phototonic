@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 /*
  *  Copyright (C) 2013-2015 Ofer Kashayov <oferkv@live.com>
  *  This file is part of Phototonic Image Viewer.
@@ -3225,6 +3227,7 @@ void Phototonic::hideViewer() {
 }
 
 void Phototonic::dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString copyMoveDirPath) {
+    if (getenv("EPM_DRAGDBG")) { fprintf(stderr, "dropOp mods=%x dir=%d path=%s dest=%s\n", (unsigned)keyMods, (int)dirOp, copyMoveDirPath.toLocal8Bit().constData(), getSelectedPath().toLocal8Bit().constData()); fflush(stderr); }
     QApplication::restoreOverrideCursor();
     Settings::isCopyOperation = (keyMods == Qt::ControlModifier);
     QString destDir;

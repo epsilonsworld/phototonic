@@ -34,10 +34,12 @@ doesn't replace the normal clib4.library).
 - **About window** credits the AmigaOS port.
 - **Diagnostics:** `setenv EPM_DIAG 1` prints how the Qt platform plugin is found at start-up.
 
-Some fixes are in Qt itself (screen size, mouse wheel direction, OpenGL colour order on
-big-endian CPUs); those are in the `epsilonsworld` branch of
+Some fixes are in Qt itself (screen size, mouse wheel direction, right mouse button for
+context menus, drag and drop, Amiga clipboard, OpenGL colour order on big-endian CPUs); those are in the `epsilonsworld` branch of
 [epsilonsworld/amiga-qt6](https://github.com/epsilonsworld/amiga-qt6/tree/epsilonsworld), with the
 configure scripts used to build Qt.
+
+Setting the environment variable `EPM_DRAGDBG` prints drag-and-drop diagnostics to the Shell.
 
 ## Building
 

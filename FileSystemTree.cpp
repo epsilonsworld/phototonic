@@ -19,6 +19,9 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <cstdio>
+#include <cstdlib>
+#define EPMDBG(...) do{ if(getenv("EPM_DRAGDBG")) { fprintf(stderr,__VA_ARGS__); fflush(stderr);} }while(0)
 #include <QFileSystemModel>
 #include <QMimeData>
 #include "FileSystemTree.h"
@@ -51,6 +54,7 @@ void FileSystemTree::resizeTreeColumn(const QModelIndex &index) {
 }
 
 void FileSystemTree::dragEnterEvent(QDragEnterEvent *event) {
+    EPMDBG("tree dragEnter sel=%d\n", (int)selectionModel()->selectedRows().size());
     QModelIndexList selectedDirs = selectionModel()->selectedRows();
     if (selectedDirs.size() > 0) {
         dndOrigSelection = selectedDirs[0];
@@ -63,6 +67,7 @@ void FileSystemTree::dragMoveEvent(QDragMoveEvent *event) {
 }
 
 void FileSystemTree::dropEvent(QDropEvent *event) {
+    EPMDBG("tree drop src=%p urls=%d\n", (void*)event->source(), (int)event->mimeData()->urls().size());
     if (event->source()) {
         QString fileSystemTreeStr = "FileSystemTree";
         bool dirOp = (event->source()->metaObject()->className() == fileSystemTreeStr);

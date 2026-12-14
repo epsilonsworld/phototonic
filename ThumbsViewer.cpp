@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 /*
  *  Copyright (C) 2013-2014 Ofer Kashayov <oferkv@live.com>
  *  This file is part of Phototonic Image Viewer.
@@ -335,7 +337,8 @@ void ThumbsViewer::startDrag(Qt::DropActions) {
         drag->setPixmap(pix);
     }
     drag->setHotSpot(QPoint(pix.width() / 2, pix.height() / 2));
-    drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::IgnoreAction);
+    Qt::DropAction r = drag->exec(Qt::CopyAction | Qt::MoveAction | Qt::LinkAction, Qt::IgnoreAction);
+    if (getenv("EPM_DRAGDBG")) { fprintf(stderr, "thumbs drag exec -> %d\n", (int)r); fflush(stderr); }
 }
 
 void ThumbsViewer::abort(bool permanent) {
