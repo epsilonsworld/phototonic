@@ -106,6 +106,7 @@ static void epmDiag()
 
 #ifdef __amigaos4__
 #include "amiga/epmpath.h"
+#include "amiga/epmsystem.h"
 #include <QtPlugin>
 Q_IMPORT_PLUGIN(QTiffPlugin)
 Q_IMPORT_PLUGIN(QWebpPlugin)
@@ -316,7 +317,16 @@ int main(int argc, char *argv[]) {
     if (parser.isSet(targetDirectoryOption))
         phototonic.setSaveDirectory(parser.value(targetDirectoryOption));
     phototonic.show();
+#ifdef __amigaos4__
+    if (EpmSystem::traceOn()) EpmSystem::trace("main: event loop starts");
+#endif
     int result = QApp.exec();
+#ifdef __amigaos4__
+    if (EpmSystem::traceOn()) {
+        EpmSystem::trace("main: event loop ended (%d), cleaning up", result);
+        atexit([]() { EpmSystem::trace("exit: C library shutting down"); });
+    }
+#endif
     if (isSingleton)
         QFile::remove(singletonPath);
     return result;

@@ -3081,6 +3081,9 @@ void Phototonic::closeEvent(QCloseEvent *event) {
         return;
     }
 #endif
+#ifdef __amigaos4__
+    if (EpmSystem::traceOn()) EpmSystem::trace("closeEvent: window closing");
+#endif
     thumbsViewer->abort(true);
     writeSettings();
     hide();

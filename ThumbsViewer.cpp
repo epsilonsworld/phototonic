@@ -38,6 +38,15 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QThread>
+#include <QPointer>
+#ifdef __amigaos4__
+// EPM: "setenv EPM_TRACE 1" (or a file name) before starting: each step of loading a
+// thumbnail is logged before it runs, so a requester or crash can be pinned to one step.
+#include "amiga/epmsystem.h"
+#define EPM_TRACE(...) do { if (EpmSystem::traceOn()) EpmSystem::trace(__VA_ARGS__); } while (0)
+#else
+#define EPM_TRACE(...) do {} while (0)
+#endif
 #include <memory>
 #include <QTimer>
 #include <QTreeWidget>
@@ -343,17 +352,25 @@ void ThumbsViewer::startDrag(Qt::DropActions) {
 }
 
 void ThumbsViewer::abort(bool permanent) {
+    // EPM: closing must also stop the preview loading started by scrolling
+    // (loadVisibleThumbs -> loadThumbsRange), which runs without m_busy: before,
+    // the window closed but that loop kept loading every remaining preview, and
+    // Phototonic only quit when it had finished.
+    if (permanent) {
+        isClosing = true;
+        isAbortThumbsLoading = true;
+        m_loadThumbTimer.stop();
+        return;
+    }
     if (!m_busy)
         return;
 
     isAbortThumbsLoading = true;
-
-    if (!isClosing && permanent) {
-        isClosing = true;
-    }
 }
 
 void ThumbsViewer::loadVisibleThumbs(int scrollBarValue, bool guarded) {
+    if (isClosing)
+        return;   // EPM: Phototonic is quitting
 
     // Hack:
     // when a paint even is requested Qt first calls updateGeometry() on
@@ -1618,6 +1635,7 @@ void ThumbsViewer::loadThumbsRange() {
         return;
 
     isInProgress = true;
+    EPM_TRACE("loadThumbsRange %d..%d start", thumbsRangeFirst, thumbsRangeLast);
 
     QElapsedTimer timer;
     timer.start();
@@ -1652,6 +1670,7 @@ void ThumbsViewer::loadThumbsRange() {
     }
 
     isInProgress = false;
+    EPM_TRACE("loadThumbsRange end (abort %d, closing %d)", (int)isAbortThumbsLoading, (int)isClosing);
 
     if (!isClosing) {
         isAbortThumbsLoading = false;
@@ -1833,6 +1852,7 @@ void ThumbsViewer::storeThumbnail(const QString &originalPath, QImage thumbnail,
     thumbnail.save(fullPath);
 }
 
+
 bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, bool updateExif) {
     if (!m_model->item(currThumb)) {
         qDebug() << "meeek: loadThumb for invalid row" << currThumb;
@@ -1845,6 +1865,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
     bool imageReadOk = true;
     bool shouldStoreThumbnail = ignoreExisting;
     QString imageFileName = m_model->item(currThumb)->data(FileNameRole).toString();
+    EPM_TRACE("thumb %s: Exif thumbnail", qPrintable(imageFileName));
     QImage thumb = ignoreExisting ? QImage() : Metadata::thumbnail(imageFileName);
     if (!Settings::alwaysUseExifThumb && qMax(thumb.width(),thumb.height()) < thumbSize*(1.0 - qMax(0,512-thumbSize)/992.0)) {
         thumb = QImage();
@@ -1859,9 +1880,11 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         QImageReader thumbReader;
         thumbReader.setFileName(imageFileName);
         thumbReader.setQuality(50); // 50 is the threshold where Qt does fast decoding, but still good scaling
+        EPM_TRACE("thumb %s: size", qPrintable(imageFileName));
         origThumbSize = thumbReader.size();
         currentThumbSize = origThumbSize;
 
+        EPM_TRACE("thumb %s: thumbnail cache", qPrintable(imageFileName));
         QString thumbnailPath = ignoreExisting ? QString() : locateThumbnail(imageFileName);
         if (!thumbnailPath.isEmpty()) {
             if (QImageReader(thumbnailPath).canRead()) {
@@ -1889,12 +1912,29 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
             job->reader.setQuality(thumbReader.quality());
             if (thumbReader.scaledSize().isValid())
                 job->reader.setScaledSize(thumbReader.scaledSize());
+            EPM_TRACE("thumb %s: read (thread)", qPrintable(job->reader.fileName()));
             QThread *thread = QThread::create([job]() { job->ok = job->reader.read(&job->image); });
             thread->start();
             while (!thread->wait(30)) {
                 QApplication::processEvents();
                 if (isAbortThumbsLoading) {
-                    // let it finish by itself; it deletes itself then (or now, if already done)
+                    EPM_TRACE("thumb %s: abandoned (drawer changed)", qPrintable(job->reader.fileName()));
+                    // let it finish by itself; it deletes itself then (or now, if already done).
+                    // Until then it is listed, so quitting waits for it: on AmigaOS a program
+                    // must not end while one of its threads still runs.
+                    static QList<QPointer<QThread>> pending;
+                    static bool hooked = false;
+                    if (!hooked) {
+                        hooked = true;
+                        QObject::connect(qApp, &QCoreApplication::aboutToQuit, []() {
+                            EPM_TRACE("quit: waiting for %d abandoned reads", (int)pending.size());
+                            for (const QPointer<QThread> &t : pending)
+                                if (t) t->wait();
+                            EPM_TRACE("quit: abandoned reads finished");
+                        });
+                    }
+                    pending.removeAll(QPointer<QThread>());
+                    pending.append(thread);
                     QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
                     if (thread->isFinished())
                         thread->deleteLater();
@@ -1902,6 +1942,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
                 }
             }
             thread->deleteLater();
+            EPM_TRACE("thumb %s: read done (%s)", qPrintable(job->reader.fileName()), job->ok ? "ok" : "failed");
             thumb = job->image;
             return job->ok;
         };
@@ -1961,6 +2002,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         }
     }
 
+    EPM_TRACE("thumb %s: read finished", qPrintable(imageFileName));
     if (imageReadOk) {
         if (shouldStoreThumbnail) {
             if (updateExif)
@@ -1971,6 +2013,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
 //                qDebug() << "not storing thumb for pathetically small image" << origThumbSize;
         }
 
+        EPM_TRACE("thumb %s: colour signature", qPrintable(imageFileName));
         unsigned char h = 0, s = 0, l = 0;
         if (thumbSize > 128 && cacheSignatures(imageFileName, false, &thumb)) { // don't use super-tiny thumbnails
             h = m_histograms.at(m_histogramFiles.indexOf(imageFileName)).hueIndicator;
@@ -1987,6 +2030,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         int colorHash = h | ((s > 25) << 8) | ((l > 242 ? 0 : (l < 12 ? 2 : 1))  << 9);
         m_model->item(currThumb)->setData(colorHash, ColorRole);
 
+        EPM_TRACE("thumb %s: rotate/crop/show", qPrintable(imageFileName));
         if (Settings::exifThumbRotationEnabled) {
             thumb = thumb.transformed(Metadata::transformation(imageFileName), Qt::SmoothTransformation);
             currentThumbSize = thumb.size();
@@ -2000,6 +2044,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         m_model->item(currThumb)->setIcon(QPixmap::fromImage(thumb));
         m_model->item(currThumb)->setData(true, LoadedRole);
         m_model->item(currThumb)->setSizeHint(itemSizeHint(&thumb));
+        EPM_TRACE("thumb %s: done", qPrintable(imageFileName));
     } else {
         m_model->item(currThumb)->setIcon(QIcon(":/images/error_image.png"));
         currentThumbSize.setHeight(BAD_IMAGE_SIZE);

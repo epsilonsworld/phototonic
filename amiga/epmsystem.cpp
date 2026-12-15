@@ -167,3 +167,46 @@ QStringList EpmSystem::runCapture(const QString &commandLine)
     IDOS->Delete(tmp);
     return lines;
 }
+
+// ---- EPM_TRACE
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <QElapsedTimer>
+
+static FILE *epmTraceFile()
+{
+    static FILE *f = nullptr;
+    static bool done = false;
+    if (!done) {
+        done = true;
+        const char *v = getenv("EPM_TRACE");
+        if (v && *v) {
+            if (strchr(v, ':')) {
+                f = fopen(v, "a");
+                if (!f) f = stderr;
+            } else {
+                f = stderr;
+            }
+        }
+    }
+    return f;
+}
+
+bool EpmSystem::traceOn() { return epmTraceFile() != nullptr; }
+
+void EpmSystem::trace(const char *fmt, ...)
+{
+    FILE *f = epmTraceFile();
+    if (!f) return;
+    static QElapsedTimer t;
+    if (!t.isValid()) t.start();
+    fprintf(f, "EPM %7lld ", (long long)t.elapsed());
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fflush(f);
+}
