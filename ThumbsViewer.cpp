@@ -506,6 +506,13 @@ void ThumbsViewer::reload(bool iterative) {
         for (const QByteArray &type : QImageReader::supportedMimeTypes()) {
             imageTypeGlobs.append(db.mimeTypeForName(type).globPatterns());
         }
+#ifdef __amigaos4__
+        // EPM: Amiga picture files (IFF ILBM/HAM, brushes) and formats read through datatypes
+        imageTypeGlobs << "*.iff" << "*.ilbm" << "*.lbm" << "*.ham" << "*.ham6" << "*.ham8" << "*.brush"
+                       << "*.bsh" << "*.pic" << "*.pcx" << "*.tga" << "*.psd" << "*.jp2" << "*.j2k"
+                       << "*.jxl" << "*.qoi" << "*.avif" << "*.heic" << "*.heif" << "*.hif";
+        imageTypeGlobs.removeDuplicates();
+#endif
     }
 
     thumbsDir.setNameFilters(imageTypeGlobs);

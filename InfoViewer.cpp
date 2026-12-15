@@ -37,6 +37,13 @@
 #include "MetadataCache.h"
 #include "InfoViewer.h"
 #include "Settings.h"
+#ifdef __amigaos4__
+#include "amiga/epmpath.h"
+#ifdef __amigaos4__
+#include <sys/stat.h>
+#include <time.h>
+#endif
+#endif
 
 InfoView::InfoView(QWidget *parent) : QWidget(parent) {
 
@@ -397,9 +404,31 @@ void InfoView::read(QString imageFullPath, const QImage &histogram) {
 
     addTitleEntry(tr("Image"));
     addEntry(tr("File name"), imageInfo.fileName());
+#ifdef __amigaos4__
+    addEntry(tr("Location"), EpmPath::toAmiga(imageInfo.path()));   // EPM: Work:Photos
+#else
     addEntry(tr("Location"), imageInfo.path());
+#endif
     addEntry(key = tr("Size"), QString::number(imageInfo.size() / 1024.0, 'f', 2) + "K");
+#ifdef __amigaos4__
+    {   // EPM: read the date from the file itself and show it the way the Shell does (14-Dec-26 18:10:36);
+        // the locale's date format came out empty on the X1000 for files on a USB stick.
+        QString modified;
+        struct stat st;
+        if (stat(imageInfo.absoluteFilePath().toLocal8Bit().constData(), &st) == 0) {
+            char buf[32];
+            time_t t = st.st_mtime;
+            if (struct tm *tm = localtime(&t))
+                if (strftime(buf, sizeof buf, "%d-%b-%y %H:%M:%S", tm))
+                    modified = QString::fromLatin1(buf);
+        }
+        if (modified.isEmpty() && imageInfo.lastModified().isValid())
+            modified = imageInfo.lastModified().toString("dd-MMM-yy HH:mm:ss");
+        addEntry(tr("Modified"), modified);
+    }
+#else
     addEntry(tr("Modified"), imageInfo.lastModified().toString(QLocale::system().dateTimeFormat(QLocale::ShortFormat)));
+#endif
 
     QImageReader imageInfoReader(imageFullPath);
     if (imageInfoReader.size().isValid()) {

@@ -280,6 +280,13 @@ void dropCache() {
 
 QTransform transformation(const QString &imageFullPath) {
     QTransform trans;
+#ifdef __amigaos4__
+    {   // EPM: HEIC/HEIF/AVIF come out of the decoder already turned (irot/imir boxes)
+        const QString lower = imageFullPath.toLower();
+        if (lower.endsWith(".heic") || lower.endsWith(".heif") || lower.endsWith(".hif") || lower.endsWith(".avif"))
+            return trans;
+    }
+#endif
     switch (orientation(imageFullPath)) {
         case 1:
             break;

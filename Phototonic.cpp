@@ -97,6 +97,16 @@
 #endif
 
 static QString localFile(const QString &fileOrUrl) {
+#ifdef __amigaos4__
+    // EPM: "Work:Photos/a.jpg" or "SYS:x" is an AmigaDOS path, not a URL scheme
+    {
+        const QString t = fileOrUrl.trimmed();
+        const int colon = t.indexOf(QLatin1Char(':'));
+        if (colon > 0 && !t.startsWith(QLatin1Char('/')) && !t.mid(colon).startsWith(QLatin1String("://"))
+            && !t.startsWith(QLatin1String("file:"), Qt::CaseInsensitive))
+            return EpmPath::fromAmiga(t);
+    }
+#endif
     QUrl url(fileOrUrl);
     if (url.scheme().isEmpty())
         return fileOrUrl;
@@ -146,7 +156,7 @@ Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filt
             thumbsViewer->filterRows();
             for (int i = 0; i < thumbsViewer->model()->rowCount(); ++i) {
                 if (!thumbsViewer->isRowHidden(i))
-                    printf("%s\n", qPrintable(thumbsViewer->fullPathOf(i)));
+                    printf("%s\n", qPrintable(EPM_SHOWPATH(thumbsViewer->fullPathOf(i))));
             }
         } else {
             qWarning() << "Inalid filter:" << filter;
@@ -1466,6 +1476,17 @@ void Phototonic::createToolBars() {
 
     setToolbarIconSize();
 
+#ifdef __amigaos4__
+    // EPM: the viewer toolbar's icons were only loaded later with all the others, so at start it
+    // showed button names ("Rotate 90° CCW") instead of icons. Load them now, like the main toolbar's.
+    for (QAction *action : m_imageToolBar->actions()) {
+        const QString icon = action->property("icon_name").toString();
+        if (icon.isEmpty())
+            continue;
+        action->setIcon(QIcon::fromTheme(icon, QIcon(":/images/" + icon + ".png")));
+        action->setProperty("icon_name", QVariant());
+    }
+#endif
     for (QAction *action : myMainToolBar->actions()) {
         const QString icon = action->property("icon_name").toString();
         if (icon.isEmpty())
@@ -1523,6 +1544,12 @@ void Phototonic::createFileSystemDock() {
 #ifdef __amigaos4__
                 // EPM: start the tree at the volumes; no "/" entry and no "/Work" duplicates
                 fileSystemTree->setRootIndex(fileSystemModel->index("/"));
+                // EPM: add every volume now. The model otherwise fills the list in the background,
+                // showing only the current drive (and Work:) at first, then the other drives
+                // appear around it a few seconds later.
+                for (const QString &vol : QDir("/").entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System))
+                    fileSystemModel->index("/" + vol);
+                fileSystemModel->sort(0, Qt::AscendingOrder);   // in name order straight away
 #endif
                 fileSystemTree->setCurrentIndex(fileSystemModel->index(Settings::currentDirectory));
                 fileSystemTree->scrollTo(fileSystemModel->index(Settings::currentDirectory));
@@ -1939,6 +1966,14 @@ static bool m_epmSlideFull = false;          // EPM: slide show switched full sc
 static bool m_epmSlideOpenedViewer = false;  // EPM: slide show opened the viewer itself
 #endif
 
+#ifdef __amigaos4__
+// EPM (Steven): no toolbar over the picture in full screen or a slide show; normal window: as set
+static void epmToolbarForState(QToolBar *bar, bool full)
+{
+    bar->setVisible(!full && Settings::showViewerToolbar);
+}
+#endif
+
 void Phototonic::toggleFullScreen() {
 #ifdef __amigaos4__
     // EPM (Steven): full screen shows only the picture, not the whole program window
@@ -1966,6 +2001,7 @@ void Phototonic::toggleFullScreen() {
             hideViewer();
         }
     }
+    epmToolbarForState(m_imageToolBar, Settings::isFullScreen && m_presentationMode);
     return;
 #endif
     Settings::isFullScreen = m_fullScreenAction->isChecked();
@@ -2597,6 +2633,20 @@ void Phototonic::goPathBarDir() {
     if (it != Settings::bangs.constEnd()) {
         QString command = it.value();
         command.replace("%s", pathLineEdit->text().section(':', 1));
+#ifdef __amigaos4__
+        // EPM: run the AmigaDOS command, collect its output (one file per line) and show those files
+        {
+            Settings::filesList.clear();
+            setFileListMode(true);
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            const QStringList list = EpmSystem::runCapture(command);
+            QApplication::restoreOverrideCursor();
+            loadStartupFileList(list, 0);
+            reload();
+            thumbsViewer->reload(true);
+            return;
+        }
+#endif
         QProcess *job = new QProcess(this);
         connect(job, &QProcess::readyReadStandardOutput, this, [_LCD_]() {
             QByteArray ba = job->readAllStandardOutput();
@@ -2885,6 +2935,13 @@ void Phototonic::readSettings() {
 #endif
 
     Settings::beginGroup(Settings::optionBangs);
+#ifdef __amigaos4__
+    // EPM: example search for AmigaOS: type  find:Work:Photos  in the path bar to list every
+    // picture in Work:Photos and all drawers below it (edit or add more in Preferences)
+    if (!Settings::appSettings->childKeys().size())
+        Settings::bangs[QStringLiteral("find")] =
+            QStringLiteral("List \"%s\" ALL FILES QUICK NOHEAD LFORMAT \"%p%n\" PAT=#?.(jpg|jpeg|png|gif|bmp|tif|tiff|webp|heic|heif|avif)");
+#endif
     QStringList bangs = Settings::appSettings->childKeys();
     for (int i = 0; i < bangs.size(); ++i) {
         Settings::bangs[bangs.at(i)] = Settings::appSettings->value(bangs.at(i)).toString();
@@ -2895,6 +2952,10 @@ void Phototonic::readSettings() {
     Settings::beginGroup(Settings::optionCopyMoveToPaths);
     QStringList paths = Settings::appSettings->childKeys();
     if (paths.isEmpty()) {
+#ifdef __amigaos4__
+        // EPM: no Unix "home" and "Pictures" drawers on AmigaOS (they pointed at the program's drawer)
+    } else if (false) {
+#endif
         Settings::bookmarkPaths.insert(QDir::homePath());
         const QString picturesLocation = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
         if (!picturesLocation.isEmpty()) {
@@ -3130,6 +3191,9 @@ void Phototonic::showViewer() {
             setWindowState(windowState() | Qt::WindowFullScreen);
             imageViewer->setCursorHiding(true);
         }
+#ifdef __amigaos4__
+        epmToolbarForState(m_imageToolBar, Settings::isFullScreen);
+#endif
         imageViewer->setFocus(Qt::OtherFocusReason);
         setImageViewerWindowTitle();
         QApplication::processEvents(); /// @todo why?
@@ -3174,6 +3238,7 @@ void Phototonic::setSlideShow(bool active) {
             Settings::isFullScreen = false;
             setWindowState(windowState() & ~Qt::WindowFullScreen);
             imageViewer->setCursorHiding(false);
+            epmToolbarForState(m_imageToolBar, false);
         }
         m_epmSlideFull = false;
         m_epmSlideOpenedViewer = false;
@@ -3196,6 +3261,8 @@ void Phototonic::setSlideShow(bool active) {
                 imageViewer->setCursorHiding(true);
             }
         }
+        if (m_presentationMode)
+            epmToolbarForState(m_imageToolBar, true);
 #endif
         if (!m_presentationMode) {
             QModelIndexList selection = thumbsViewer->selectionModel()->selectedIndexes();
@@ -3361,6 +3428,7 @@ void Phototonic::hideViewer() {
         m_fullScreenAction->setChecked(false);
         Settings::isFullScreen = false;
     }
+    epmToolbarForState(m_imageToolBar, false);
 #endif
     if (imagePreviewDock->isFloating()) {
         imagePreviewDock->setWindowState(imagePreviewDock->windowState() & ~Qt::WindowFullScreen);

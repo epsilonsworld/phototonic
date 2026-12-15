@@ -44,6 +44,10 @@ signals:
 
 private:
     QModelIndex dndOrigSelection;
+#ifdef __amigaos4__
+    void restoreOrigSelection();
+    bool m_currentWasVisible = false;   // EPM
+#endif
 
 private slots:
 

@@ -1,3 +1,5 @@
+#include <QScrollBar>
+#include <QTimer>
 /*
  *  Copyright (C) 2013-2014 Ofer Kashayov <oferkv@live.com>
  *  This file is part of Phototonic Image Viewer.
@@ -45,7 +47,17 @@ void FileSystemTree::setModel(QAbstractItemModel *m) {
     if (model())
         disconnect(model());
     QTreeView::setModel(m);
+#ifdef __amigaos4__
+    // EPM: drawers load slowly on AmigaOS; when one finishes loading, the tree used to jump back
+    // to the current folder even if the user had meanwhile scrolled to another drive. Only bring
+    // the current folder back into view if it was already visible (keeps it in place after sorting).
+    connect(m, &QFileSystemModel::layoutAboutToBeChanged, this, [this]() {
+        m_currentWasVisible = currentIndex().isValid() && viewport()->rect().intersects(visualRect(currentIndex()));
+    });
+    connect(m, &QFileSystemModel::layoutChanged, this, [this]() { if (m_currentWasVisible) scrollTo(currentIndex()); }, Qt::QueuedConnection);
+#else
     connect(m, &QFileSystemModel::layoutChanged, this, [this]() { scrollTo(currentIndex()); }, Qt::QueuedConnection);
+#endif
 }
 
 void FileSystemTree::resizeTreeColumn(const QModelIndex &index) {
@@ -72,11 +84,24 @@ void FileSystemTree::dropEvent(QDropEvent *event) {
         QString fileSystemTreeStr = "FileSystemTree";
         bool dirOp = (event->source()->metaObject()->className() == fileSystemTreeStr);
         emit dropOp(event->modifiers(), dirOp, event->mimeData()->urls().at(0).toLocalFile());
-        setCurrentIndex(dndOrigSelection);
+        restoreOrigSelection();
     } else if (event->mimeData()->hasUrls()) {   // EPM: from another program (e.g. Workbench)
         event->acceptProposedAction();
         emit externalDrop(event->mimeData()->urls());
-        setCurrentIndex(dndOrigSelection);
+        restoreOrigSelection();
     }
 }
 
+
+// EPM: after a drop, select the folder being viewed again without scrolling the tree back to it
+// (it used to jump away from the drawer the pictures were just dropped on).
+void FileSystemTree::restoreOrigSelection() {
+    const int v = verticalScrollBar()->value(), h = horizontalScrollBar()->value();
+    const bool as = hasAutoScroll();
+    setAutoScroll(false);
+    setCurrentIndex(dndOrigSelection);
+    setAutoScroll(as);
+    verticalScrollBar()->setValue(v);
+    horizontalScrollBar()->setValue(h);
+    QTimer::singleShot(0, this, [this, v, h]() { verticalScrollBar()->setValue(v); horizontalScrollBar()->setValue(h); });
+}

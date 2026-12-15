@@ -105,6 +105,13 @@ static void epmDiag()
 #endif
 
 #ifdef __amigaos4__
+#include "amiga/epmpath.h"
+#include <QtPlugin>
+Q_IMPORT_PLUGIN(QTiffPlugin)
+Q_IMPORT_PLUGIN(QWebpPlugin)
+Q_IMPORT_PLUGIN(EpmHeifPlugin)
+Q_IMPORT_PLUGIN(EpmIffPlugin)
+Q_IMPORT_PLUGIN(EpmDatatypesPlugin)
 #include <proto/dos.h>
 #include <cstdlib>
 static bool s_epmMadeQtAssign = false;

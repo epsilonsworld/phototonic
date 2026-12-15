@@ -127,6 +127,7 @@ void MessageBox::about() {
                           "<dt>AmigaOS 4 port</dt><dd>"
                           "Steven \"Epsilon\" Jeffery &ndash; "
                           "<a href=\"https://epsilonsworld.com\">epsilonsworld.com</a><br>"
+                          "together with Claude (Anthropic AI)<br>"
 #ifdef __SPE__
                           "AmigaOne A1222 (SPE) build<br>"
 #endif

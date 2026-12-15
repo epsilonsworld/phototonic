@@ -111,6 +111,19 @@ amiga {
     RESOURCES += amiga/amigafonts.qrc
     # Lossless JPEG rotation (jpegtran's transupp.c, libjpeg-turbo 2.1.1, IJG licence). It uses the
     # libjpeg that is built into Qt's JPEG plugin; EPM_JPEG_SRC = <amiga-qt6>/src/3rdparty/libjpeg/src
+    # TIFF and WebP (Qt's own handlers from qtimageformats 6.2) and HEIC (libheif + libde265),
+    # built in as static Qt image plugins; the libraries come from SDK/local/clib4
+    DEFINES += QT_STATICPLUGIN
+    INCLUDEPATH += amiga/formats
+    SOURCES += amiga/formats/epm_tiffplugin.cpp amiga/formats/qtiffhandler.cpp \
+               amiga/formats/epm_webpplugin.cpp amiga/formats/qwebphandler.cpp \
+               amiga/formats/epm_heifplugin.cpp amiga/formats/epm_amigaplugin.cpp
+    HEADERS += amiga/formats/qtiffhandler_p.h amiga/formats/qwebphandler_p.h
+    DISTFILES += amiga/formats/iff.json amiga/formats/amigadt.json
+    LIBS += -lheif -lde265 -lwebpdemux -lwebpmux -lwebp -lsharpyuv -ltiff -lz
+    # clib4's memcpy breaks on overlapping copies; route every memcpy through memmove
+    SOURCES += amiga/epmmemcpy.c
+    QMAKE_LFLAGS += -Wl,--wrap=memcpy
     SOURCES += amiga/epmjpeg.cpp amiga/transupp.c amiga/epmpath.cpp amiga/epmsystem.cpp
     HEADERS += amiga/epmjpeg.h amiga/transupp.h amiga/epmpath.h amiga/epmsystem.h
     INCLUDEPATH += $$(EPM_JPEG_SRC)

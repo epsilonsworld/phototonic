@@ -3,10 +3,14 @@
 #define EPMSYSTEM_H
 
 #include <QString>
+#include <QStringList>
 
 namespace EpmSystem {
     // Runs an AmigaDOS command line in the background (like "Run"); false if it couldn't start
     bool runAsync(const QString &commandLine);
+
+    // Runs an AmigaDOS command line, waits for it and returns its output lines
+    QStringList runCapture(const QString &commandLine);
 
     // Shows the picture as the Workbench backdrop ("Use" in the WBPattern prefs; until the next
     // reboot) and, if save is true, also saves it as the default. Keeps the other WBPattern

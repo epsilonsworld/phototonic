@@ -144,3 +144,26 @@ bool EpmSystem::setBackdrop(const QString &amigaPath, bool save, QString *why)
     }
     return true;
 }
+
+QStringList EpmSystem::runCapture(const QString &commandLine)
+{
+    QStringList lines;
+    const char *tmp = "T:EPM-command-output.txt";
+    BPTR out = IDOS->Open(tmp, MODE_NEWFILE);
+    if (!out)
+        return lines;
+    IDOS->SystemTags(commandLine.toLatin1().constData(), SYS_Output, out, SYS_UserShell, TRUE,
+                     NP_StackSize, 100000, TAG_END);
+    IDOS->Close(out);
+    QFile f(QStringLiteral("/T/EPM-command-output.txt"));
+    if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        for (const QByteArray &l : f.readAll().split('\n')) {
+            const QString s = QString::fromLatin1(l).trimmed();
+            if (!s.isEmpty())
+                lines << s;
+        }
+        f.close();
+    }
+    IDOS->Delete(tmp);
+    return lines;
+}

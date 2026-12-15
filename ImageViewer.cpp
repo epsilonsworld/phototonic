@@ -803,6 +803,10 @@ void ImageViewer::reload() {
             viewerImage = QImage(":/images/error_image.png");
             setFeedback(QFileInfo(imageReader.fileName()).fileName() + ": " + imageReader.errorString());
         }
+    } else {
+        // EPM: the picture couldn't even be opened - show the error picture, not the previous one
+        viewerImage = origImage = QImage(":/images/error_image.png");
+        setFeedback(QFileInfo(imageReader.fileName()).fileName() + ": " + imageReader.errorString());
     }
 
     setImage(viewerImage);
