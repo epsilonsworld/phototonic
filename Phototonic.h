@@ -160,6 +160,9 @@ private slots:
 
 
 private:
+#ifdef __amigaos4__
+    void epmSelfTest();   // EPM: setenv EPM_SELFTEST <report file>
+#endif
     enum SpecialImageIndex {
         First = 0, Previous, Next, Last, Random
     };

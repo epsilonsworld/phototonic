@@ -124,7 +124,7 @@ amiga {
     # clib4's memcpy breaks on overlapping copies; route every memcpy through memmove
     SOURCES += amiga/epmmemcpy.c
     QMAKE_LFLAGS += -Wl,--wrap=memcpy
-    SOURCES += amiga/epmjpeg.cpp amiga/transupp.c amiga/epmpath.cpp amiga/epmsystem.cpp
+    SOURCES += amiga/epmjpeg.cpp amiga/transupp.c amiga/epmpath.cpp amiga/epmsystem.cpp amiga/epmselftest.cpp
     HEADERS += amiga/epmjpeg.h amiga/transupp.h amiga/epmpath.h amiga/epmsystem.h
     INCLUDEPATH += $$(EPM_JPEG_SRC)
     INCLUDEPATH += $$(EPM_SDK)/local/clib4/include

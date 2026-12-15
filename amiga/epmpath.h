@@ -16,6 +16,9 @@ namespace EpmPath {
     // Moves a file or drawer into the Trashcan drawer at the top of its own volume
     // (created if missing, with a trashcan icon if ENV:Sys/def_Trashcan.info exists).
     bool moveToTrash(const QString &unixPath);
+    // A file name made safe for AmigaDOS: ':' (volume separator) becomes '.'
+    // ("2024-05-06T07:08:09" -> "2024-05-06T07.08.09"), '/' becomes '-'.
+    QString safeName(QString name);
 }
 
 // Shows volumes as "Name:" with a drive icon

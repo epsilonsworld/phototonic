@@ -128,6 +128,9 @@ protected:
     void showEvent(QShowEvent *event);
     QSize sizeHint() const override;
 
+#ifdef __amigaos4__
+    friend class Phototonic;   // EPM: self-test reads the viewer image
+#endif
 private:
     QMenu *myContextMenu;
     QLabel *myFilenameLabel;

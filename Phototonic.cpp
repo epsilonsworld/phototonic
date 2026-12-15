@@ -264,6 +264,10 @@ Phototonic::Phototonic(QStringList argumentsList, int filesStartAt, QString filt
         thumbsViewer->setFocus(Qt::OtherFocusReason);
     }
     action(QString()); // clear hash
+#ifdef __amigaos4__
+    if (!qEnvironmentVariableIsEmpty("EPM_SELFTEST"))
+        QTimer::singleShot(3000, this, [this]() { epmSelfTest(); });
+#endif
 }
 
 void Phototonic::processStartupArguments(QStringList argumentsList, int filesStartAt) {
@@ -2952,7 +2956,7 @@ void Phototonic::readSettings() {
     // picture in Work:Photos and all drawers below it (edit or add more in Preferences)
     if (!Settings::appSettings->childKeys().size())
         Settings::bangs[QStringLiteral("find")] =
-            QStringLiteral("List \"%s\" ALL FILES QUICK NOHEAD LFORMAT \"%p%n\" PAT=#?.(jpg|jpeg|png|gif|bmp|tif|tiff|webp|heic|heif|avif)");
+            QStringLiteral("List \"%s\" ALL FILES QUICK NOHEAD LFORMAT \"%p%n\" PAT=#?.(jpg|jpeg|png|gif|bmp|tif|tiff|webp|heic|heif|avif|iff|ilbm|lbm|ham)");
 #endif
     QStringList bangs = Settings::appSettings->childKeys();
     for (int i = 0; i < bangs.size(); ++i) {
@@ -3906,6 +3910,11 @@ void Phototonic::rename() {
                 exifTime = fileInfo.birthTime().toSecsSinceEpoch();
             exifdate = QDateTime::fromSecsSinceEpoch(exifTime).toString(Qt::ISODate);
         }
+#ifdef __amigaos4__
+        // EPM: ISO dates contain ':', which AmigaDOS file names can't (the rename failed)
+        mdate = EpmPath::safeName(mdate);
+        exifdate = EpmPath::safeName(exifdate);
+#endif
         if (newNameOrPattern.contains("%size")) {
             QSize res = QImageReader(fileInfo.filePath()).size();
             size = QString("%1x%2").arg(res.width()).arg(res.height());

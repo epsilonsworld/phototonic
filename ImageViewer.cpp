@@ -735,7 +735,11 @@ void ImageViewer::reload() {
         while (!thread->wait(30)) {
             QApplication::processEvents();
             if (s_abort) {
+#ifndef __amigaos4__
                 thread->terminate();
+#endif
+                // EPM: on AmigaOS a killed thread leaves its file and lock half released
+                // ("Invalid object lock" requesters); let the read finish instead.
                 thread->wait();
                 break;
             }

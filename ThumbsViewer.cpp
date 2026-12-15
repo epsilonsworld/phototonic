@@ -38,6 +38,7 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QThread>
+#include <memory>
 #include <QTimer>
 #include <QTreeWidget>
 #include <cmath>
@@ -1875,6 +1876,36 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         if (fastOnly && shouldStoreThumbnail)
             return false;
 
+#ifdef __amigaos4__
+        // EPM: never kill the reading thread. QThread::terminate() on AmigaOS left the killed
+        // thread's open file and its lock half released, and clib4's clean-up then put up an
+        // "Invalid object lock" requester from UnLock() (seen when changing drawer while
+        // pictures on a USB stick were still loading). On abort, stop waiting instead: the
+        // read finishes in the background, on its own copy of the reader, and is thrown away.
+        auto readThreaded = [&]() {
+            struct Job { QImageReader reader; QImage image; bool ok = false; };
+            auto job = std::make_shared<Job>();
+            job->reader.setFileName(thumbReader.fileName());
+            job->reader.setQuality(thumbReader.quality());
+            if (thumbReader.scaledSize().isValid())
+                job->reader.setScaledSize(thumbReader.scaledSize());
+            QThread *thread = QThread::create([job]() { job->ok = job->reader.read(&job->image); });
+            thread->start();
+            while (!thread->wait(30)) {
+                QApplication::processEvents();
+                if (isAbortThumbsLoading) {
+                    // let it finish by itself; it deletes itself then (or now, if already done)
+                    QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+                    if (thread->isFinished())
+                        thread->deleteLater();
+                    return false;
+                }
+            }
+            thread->deleteLater();
+            thumb = job->image;
+            return job->ok;
+        };
+#else
         auto readThreaded = [&]() {
             bool wentOk = false;
             QThread *thread = QThread::create([&](){wentOk = thumbReader.read(&thumb);});
@@ -1892,6 +1923,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
             thread->deleteLater();
             return wentOk;
         };
+#endif
 
         if (currentThumbSize.isValid()) {
             bool scaleMe =  Settings::upscalePreview ||

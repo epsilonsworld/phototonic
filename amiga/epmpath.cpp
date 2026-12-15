@@ -127,3 +127,10 @@ bool EpmPath::moveToTrash(const QString &unixPath)
     epmTellWorkbench(trash, name, UPDATEWB_ObjectAdded);
     return true;
 }
+
+QString EpmPath::safeName(QString name)
+{
+    name.replace(QLatin1Char(':'), QLatin1Char('.'));
+    name.replace(QLatin1Char('/'), QLatin1Char('-'));
+    return name;
+}
