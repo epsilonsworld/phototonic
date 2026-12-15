@@ -57,6 +57,28 @@ public:
             err = heif_context_get_primary_image_handle(ctx, &handle);
         if (err.code != heif_error_Ok)
             fprintf(stderr, "EPM HEIC: cannot open %s: %s (%d/%d)\n", qPrintable(fileNameOf(device())), err.message, int(err.code), int(err.subcode));
+        // EPM: for a thumbnail, decode the small preview picture stored in the file (iPhone
+        // photos carry one) when it is at least as big as asked for: decoding the full
+        // 12-megapixel photo for a thumbnail took several seconds per file.
+        if (err.code == heif_error_Ok && m_scaled.isValid()) {
+            heif_item_id ids[4];
+            const int n = heif_image_handle_get_list_of_thumbnail_IDs(handle, ids, 4);
+            for (int i = 0; i < n; ++i) {
+                heif_image_handle *th = nullptr;
+                if (heif_image_handle_get_thumbnail(handle, ids[i], &th).code != heif_error_Ok)
+                    continue;
+                int tw = heif_image_handle_get_width(th), tht = heif_image_handle_get_height(th);
+                // the stored size is before rotation; compare both ways round
+                const bool fits = (tw >= m_scaled.width() && tht >= m_scaled.height())
+                               || (tht >= m_scaled.width() && tw >= m_scaled.height());
+                if (fits) {
+                    heif_image_handle_release(handle);
+                    handle = th;
+                    break;
+                }
+                heif_image_handle_release(th);
+            }
+        }
         if (err.code == heif_error_Ok) {
             const bool alpha = heif_image_handle_has_alpha_channel(handle);
             heif_decoding_options *opt = heif_decoding_options_alloc();
@@ -91,6 +113,8 @@ public:
                             if (heif_image_handle_get_raw_color_profile(handle, icc.data()).code == heif_error_Ok)
                                 result.setColorSpace(QColorSpace::fromIccProfile(icc));
                         }
+                        if (m_scaled.isValid() && result.size() != m_scaled)
+                            result = result.scaled(m_scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
                         *out = result;
                         ok = true;
                     }
@@ -106,7 +130,13 @@ public:
 
     bool supportsOption(ImageOption option) const override
     {
-        return option == Size || option == ImageTransformation;
+        return option == Size || option == ImageTransformation || option == ScaledSize;
+    }
+
+    void setOption(ImageOption option, const QVariant &value) override
+    {
+        if (option == ScaledSize)
+            m_scaled = value.toSize();
     }
 
     QVariant option(ImageOption option) const override
@@ -131,6 +161,9 @@ public:
         }
         return QVariant();
     }
+
+private:
+    QSize m_scaled;
 };
 
 class EpmHeifPlugin : public QImageIOPlugin

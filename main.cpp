@@ -139,8 +139,25 @@ static void epmEnsureQtAssign()
 }
 #endif
 
+#ifdef __amigaos4__
+// EPM: Phototonic and Qt print their diagnostics ("meek!", "Invalid file", metadata errors
+// for a file that was just moved) to the Shell; keep them out of it unless EPM_DEBUG is set.
+// Critical and fatal messages always show.
+static QtMessageHandler s_epmPrevHandler = nullptr;
+static bool s_epmDebug = false;
+static void epmMessageHandler(QtMsgType type, const QMessageLogContext &ctx, const QString &msg)
+{
+    if (!s_epmDebug && (type == QtDebugMsg || type == QtInfoMsg || type == QtWarningMsg))
+        return;
+    if (s_epmPrevHandler)
+        s_epmPrevHandler(type, ctx, msg);
+}
+#endif
+
 int main(int argc, char *argv[]) {
 #ifdef __amigaos4__
+    s_epmDebug = !qgetenv("EPM_DEBUG").isEmpty();
+    s_epmPrevHandler = qInstallMessageHandler(epmMessageHandler);
     epmDiag();
     // The Qt port uses Unix-style paths ("/Volume/Dir"); without this clib4 treats "/" as
     // AmigaDOS "parent directory", so drives, folders and the font directory can't be opened.

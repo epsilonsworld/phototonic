@@ -2100,7 +2100,13 @@ void Phototonic::copyOrMoveImages(bool isCopyOperation) {
             return cleanup();
     }
 
+#ifdef __amigaos4__
+    QApplication::setOverrideCursor(Qt::WaitCursor);   // EPM: busy pointer while files are copied
+#endif
     int result = CopyOrMove::file(imageViewer->fullImagePath, destFile, isCopyOperation);
+#ifdef __amigaos4__
+    QApplication::restoreOverrideCursor();
+#endif
     if (!result) {
         MessageBox(this).critical(tr("Error"), tr("Failed to copy or move image."));
     } else {
@@ -2370,7 +2376,13 @@ void Phototonic::pasteThumbs(QString destDir) {
 
     pasteInProgress = true;
     copyCutThumbsCount = 0; // setting this here avoids nested pastes
+#ifdef __amigaos4__
+    QApplication::setOverrideCursor(Qt::WaitCursor);   // EPM: busy pointer while files are copied
+#endif
     int latestRow = CopyOrMove::list(thumbsViewer, destDir, pasteInCurrDir, this);
+#ifdef __amigaos4__
+    QApplication::restoreOverrideCursor();
+#endif
     int n = 0;
     if (!pasteInCurrDir && thumbsViewer->model()->rowCount()) {
         n = Settings::copyCutIndexList.size();
@@ -3553,7 +3565,13 @@ void Phototonic::dropOp(Qt::KeyboardModifiers keyMods, bool dirOp, QString copyM
         if (!Settings::isCopyOperation)
             m_deleteInProgress = true;
         Settings::copyCutIndexList = thumbsViewer->selectionModel()->selectedIndexes();
+#ifdef __amigaos4__
+    QApplication::setOverrideCursor(Qt::WaitCursor);   // EPM: busy pointer while files are copied
+#endif
         int latestRow = CopyOrMove::list(thumbsViewer, destDir, false, this);
+#ifdef __amigaos4__
+    QApplication::restoreOverrideCursor();
+#endif
 
         if (!Settings::isCopyOperation) {
             if (thumbsViewer->model()->rowCount()) {
@@ -3605,6 +3623,9 @@ void Phototonic::externalDrop(QList<QUrl> urls) {
     }
 
     int copied = 0;
+#ifdef __amigaos4__
+    QApplication::setOverrideCursor(Qt::WaitCursor);   // EPM: busy pointer while files are copied
+#endif
     for (const QString &src : files) {
         if (QFileInfo(src).absolutePath() == destDir)
             continue;
@@ -3612,6 +3633,9 @@ void Phototonic::externalDrop(QList<QUrl> urls) {
         if (CopyOrMove::file(src, dst, true))
             ++copied;
     }
+#ifdef __amigaos4__
+    QApplication::restoreOverrideCursor();
+#endif
     setStatus(tr("Copied %n image(s)", "", copied));
     if (destDir == Settings::currentDirectory)
         refreshThumbs(false);
