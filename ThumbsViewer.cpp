@@ -362,9 +362,13 @@ void ThumbsViewer::abort(bool permanent) {
         m_loadThumbTimer.stop();
         return;
     }
-    if (!m_busy)
+    // EPM: previews loaded after scrolling or read-ahead run outside m_busy. Before, a
+    // drawer change didn't stop them: the new drawer showed only once every preview of
+    // the old one had loaded (seen on the A1222, where previews are slow).
+    if (!m_busy && !m_rangeLoading)
         return;
 
+    EPM_TRACE("abort previews (busy %d, range %d)", (int)m_busy, (int)m_rangeLoading);
     isAbortThumbsLoading = true;
 }
 
@@ -491,7 +495,9 @@ void ThumbsViewer::loadFileList(bool iterative) {
 }
 
 void ThumbsViewer::reload(bool iterative) {
-    if (m_busy) {
+    // EPM: also wait for previews that are loading outside m_busy (see abort()); reloading
+    // underneath them, from inside their event processing, kept the old drawer's loop going
+    if (m_busy || m_rangeLoading) {
         abort();
         QTimer::singleShot(50, this, [_LCD_]() { reload(iterative); });
         return;
@@ -1635,6 +1641,7 @@ void ThumbsViewer::loadThumbsRange() {
         return;
 
     isInProgress = true;
+    m_rangeLoading = true;
     EPM_TRACE("loadThumbsRange %d..%d start", thumbsRangeFirst, thumbsRangeLast);
 
     QElapsedTimer timer;
@@ -1670,6 +1677,7 @@ void ThumbsViewer::loadThumbsRange() {
     }
 
     isInProgress = false;
+    m_rangeLoading = false;
     EPM_TRACE("loadThumbsRange end (abort %d, closing %d)", (int)isAbortThumbsLoading, (int)isClosing);
 
     if (!isClosing) {

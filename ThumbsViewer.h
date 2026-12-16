@@ -211,6 +211,7 @@ private:
     QStringList m_sufficientFilterTags;
     bool m_invertTagFilter;
     bool m_busy;
+    bool m_rangeLoading = false;   // EPM: loadThumbsRange is running (also outside m_busy)
     bool m_resize;
     QStandardItemModel *m_model;
     QFileSystemWatcher *m_fsWatcher;
