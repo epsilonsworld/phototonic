@@ -17,6 +17,7 @@
  */
 
 #include <QBuffer>
+#include <QFile>
 #include <QDateTime>
 #include <QImageReader>
 #include <QImageWriter>
@@ -88,9 +89,27 @@ public:
     QSet<QString> tags;
     long orientation;
     qint64 date;
+    bool hasExifThumb = true;   // EPM: false when the picture has no Exif thumbnail
 };
 
+// EPM: read-only Exiv2 access from one read of the file into memory. Through the file Exiv2
+// reads in small pieces; in QEMU the same parse took a third longer that way. The buffer
+// must live as long as the Exiv2 image. Big files (rare for previews) still go by path.
+static Exiv2ImagePtr openForReading(const QString &path, QByteArray &holder)
+{
+    QFile f(path);
+    if (f.size() > 0 && f.size() <= 16 * 1024 * 1024 && f.open(QIODevice::ReadOnly)) {
+        holder = f.readAll();
+        f.close();
+        if (!holder.isEmpty())
+            return Exiv2::ImageFactory::open(reinterpret_cast<const Exiv2::byte *>(holder.constData()),
+                                             holder.size());
+    }
+    return Exiv2::ImageFactory::open(path.toStdString());
+}
+
 static QMap<QString, ImageMetadata> gs_cache;
+static QList<QPair<QString, QImage>> gs_recentThumbs;   // EPM: last Exif thumbnails read
 
 // updateImageTags
 bool updateTags(const QString &imageFileName, QSet<QString> tags) {
@@ -111,10 +130,12 @@ bool removeTag(const QString &imageFileName, const QString &tagName) {
 
 // removeImage
 void forget(const QString &imageFileName) {
+    gs_recentThumbs.clear();
     gs_cache.remove(imageFileName);
 }
 
 void rename(const QString &oldImageFileName, const QString &newImageFileName) {
+    gs_recentThumbs.clear();
     gs_cache.insert(newImageFileName, gs_cache.take(oldImageFileName));
 }
 
@@ -131,9 +152,20 @@ const QSet<QString> &tags(const QString &imageFileName) {
 #define WARN_WRITE "Error writing metadata to image"
 
 QImage thumbnail(const QString &imageFullPath) {
+    // EPM: a preview asked for the Exif thumbnail up to four times per picture (both loading
+    // passes, each directly and via the thumbnail cache lookup), each time parsing the file
+    // again. The metadata cache already knows whether there is one; the last few found are kept.
+    QMap<QString, ImageMetadata>::const_iterator cached = gs_cache.constFind(imageFullPath);
+    if (cached != gs_cache.constEnd() && !cached->hasExifThumb)
+        return QImage();
+    for (const auto &r : std::as_const(gs_recentThumbs))
+        if (r.first == imageFullPath)
+            return r.second;
+
     Exiv2ImagePtr exifImage;
+    QByteArray holder;
     try {
-        exifImage = Exiv2::ImageFactory::open(imageFullPath.toStdString());
+        exifImage = openForReading(imageFullPath, holder);
         exifImage->readMetadata();
     } catch (Exiv2::Error &error) {
         qWarning() << WARN_LOAD << error.what();
@@ -143,7 +175,11 @@ QImage thumbnail(const QString &imageFullPath) {
     Exiv2::DataBuf dbuf = thumbc.copy();
     QBuffer qbuf;
     qbuf.setData(dbuf.c_str(), dbuf.size());
-    return QImageReader(&qbuf).read();
+    QImage img = QImageReader(&qbuf).read();
+    gs_recentThumbs.prepend(qMakePair(imageFullPath, img));
+    if (gs_recentThumbs.size() > 8)
+        gs_recentThumbs.removeLast();
+    return img;
 }
 
 static void setThumbnail(Exiv2ImagePtr &exifImage, QImage thumbnail) {
@@ -160,6 +196,12 @@ static void setThumbnail(Exiv2ImagePtr &exifImage, QImage thumbnail) {
 }
 
 bool setThumbnail(const QString &imageFullPath, QImage thumbnail) {
+    gs_recentThumbs.clear();
+    {
+        QMap<QString, ImageMetadata>::iterator it = gs_cache.find(imageFullPath);
+        if (it != gs_cache.end())
+            it->hasExifThumb = true;   // EPM: about to get one
+    }
     if (thumbnail.width() < 64 && thumbnail.height() < 64) {
         qWarning() << "Not writing tiny thumbnail" << thumbnail.size() << imageFullPath;
         return false;
@@ -276,6 +318,7 @@ bool addTag(const QString &imageFileName, const QString &tagName) {
 // clear
 void dropCache() {
     gs_cache.clear();
+    gs_recentThumbs.clear();
 }
 
 QTransform transformation(const QString &imageFullPath) {
@@ -339,12 +382,15 @@ void cache(const QString &imageFullPath) {
     ImageMetadata imageMetadata;
     imageMetadata.orientation = 0;
     imageMetadata.date = 0;
+    imageMetadata.hasExifThumb = false;   // EPM: set below only when there is one
 
+    QByteArray holder;
     try {
-        exifImage = Exiv2::ImageFactory::open(imageFullPath.toStdString());
+        exifImage = openForReading(imageFullPath, holder);
         exifImage->readMetadata();
     } catch (Exiv2::Error &error) {
         qWarning() << "Error loading image for reading metadata" << error.what();
+        imageMetadata.hasExifThumb = false;
         gs_cache.insert(imageFullPath, imageMetadata);
         return;
     }
@@ -355,6 +401,8 @@ void cache(const QString &imageFullPath) {
     }
 
     if (exifImage->supportsMetadata(Exiv2::mdExif)) try {
+        // EPM: remember whether there is an Exif thumbnail (see thumbnail())
+        imageMetadata.hasExifThumb = std::string(Exiv2::ExifThumbC(exifImage->exifData()).mimeType()).size() > 0;
         Exiv2::ExifData::const_iterator it = Exiv2::orientation(exifImage->exifData());
         if (it != exifImage->exifData().end()) {
 #if EXIV2_TEST_VERSION(0,28,0)
@@ -404,8 +452,9 @@ void cache(const QString &imageFullPath) {
 void data(const QString &imageFullPath, Metadata::DataTriple *EXIF, Metadata::DataTriple *IPTC, Metadata::DataTriple *XMP) {
 
     Exiv2ImagePtr exifImage;
+    QByteArray holder;
     try {
-        exifImage = Exiv2::ImageFactory::open(imageFullPath.toStdString());
+        exifImage = openForReading(imageFullPath, holder);
         exifImage->readMetadata();
     }
     catch (const Exiv2::Error &error) {

@@ -128,6 +128,7 @@ public:
     int addThumbs(const QFileInfoList &fileInfos);
 
     void abort(bool permanent = false);
+    void abortForReload();
 
     int nextRow();
 
@@ -211,7 +212,12 @@ private:
     QStringList m_sufficientFilterTags;
     bool m_invertTagFilter;
     bool m_busy;
-    bool m_rangeLoading = false;   // EPM: loadThumbsRange is running (also outside m_busy)
+    bool m_rangeLoading = false;
+    // EPM: a new drawer is about to be loaded: stop everything of the old one (previews,
+    // sub-drawers) and keep it stopped until loadPrepare(). isAbortThumbsLoading alone was
+    // cleared again by loadThumbsRange, so the rest of the old reload kept running.
+    bool m_stopForReload = false;
+    bool stopping() const { return isAbortThumbsLoading || m_stopForReload; }   // EPM: loadThumbsRange is running (also outside m_busy)
     bool m_resize;
     QStandardItemModel *m_model;
     QFileSystemWatcher *m_fsWatcher;

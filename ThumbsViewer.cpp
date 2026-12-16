@@ -19,6 +19,8 @@
  */
 
 #include <QApplication>
+#include <QBuffer>
+#include <QFile>
 #include <QCollator>
 #include <QColorSpace>
 #include <QDirIterator>
@@ -372,6 +374,15 @@ void ThumbsViewer::abort(bool permanent) {
     isAbortThumbsLoading = true;
 }
 
+void ThumbsViewer::abortForReload()
+{
+    if (!m_stopForReload && (m_busy || m_rangeLoading))
+        EPM_TRACE("stop old drawer (busy %d, range %d)", (int)m_busy, (int)m_rangeLoading);
+    if (m_busy || m_rangeLoading)
+        m_stopForReload = true;
+    abort();
+}
+
 void ThumbsViewer::loadVisibleThumbs(int scrollBarValue, bool guarded) {
     if (isClosing)
         return;   // EPM: Phototonic is quitting
@@ -401,7 +412,7 @@ void ThumbsViewer::loadVisibleThumbs(int scrollBarValue, bool guarded) {
     for (;;) {
         int firstVisible = firstVisibleThumb();
         int lastVisible = lastVisibleThumb();
-        if (isAbortThumbsLoading || firstVisible < 0 || lastVisible < 0) {
+        if (stopping() || firstVisible < 0 || lastVisible < 0) {
             processing = false;
             return;
         }
@@ -432,7 +443,7 @@ void ThumbsViewer::loadVisibleThumbs(int scrollBarValue, bool guarded) {
         thumbsRangeLast = lastVisible;
 
         loadThumbsRange();
-        if (isAbortThumbsLoading) {
+        if (stopping()) {
             processing = false;
             break;
         }
@@ -498,7 +509,7 @@ void ThumbsViewer::reload(bool iterative) {
     // EPM: also wait for previews that are loading outside m_busy (see abort()); reloading
     // underneath them, from inside their event processing, kept the old drawer's loop going
     if (m_busy || m_rangeLoading) {
-        abort();
+        abortForReload();
         QTimer::singleShot(50, this, [_LCD_]() { reload(iterative); });
         return;
     }
@@ -565,9 +576,12 @@ void ThumbsViewer::reload(bool iterative) {
         selectionModel()->clearSelection();
     }
 
+    EPM_TRACE("reload %s: list drawer", qPrintable(Settings::currentDirectory));
     initThumbs(iterative);
+    EPM_TRACE("reload: drawer done (stop %d)", (int)stopping());
 
-    if (Settings::includeSubDirectories) {
+    if (Settings::includeSubDirectories && !stopping()) {
+        EPM_TRACE("reload: sub-drawers");
         loadSubDirectories(iterative);
         thumbsDir.setPath(Settings::currentDirectory);
     }
@@ -588,6 +602,7 @@ void ThumbsViewer::reload(bool iterative) {
     }
 
     m_busy = false;
+    EPM_TRACE("reload: end");
     connect(verticalScrollBar(), SIGNAL(valueChanged(int)), scrollDelay, SLOT(start()));
 }
 
@@ -601,7 +616,7 @@ void ThumbsViewer::loadSubDirectories(bool iterative) {
 
             initThumbs(iterative);
 
-            if (isAbortThumbsLoading) {
+            if (stopping()) {
                 return;
             }
         }
@@ -943,6 +958,7 @@ void ThumbsViewer::loadPrepare() {
 
     if (!isClosing) {
         isAbortThumbsLoading = false;
+        m_stopForReload = false;
     }
 
     thumbsRangeFirst = -1;
@@ -974,7 +990,7 @@ void ThumbsViewer::refreshThumbs() {
 void ThumbsViewer::loadDuplicates()
 {
     if (m_busy) {
-        abort();
+        abortForReload();
         QTimer::singleShot(50, this, [this]() { loadDuplicates(); });
         return;
     }
@@ -997,7 +1013,7 @@ void ThumbsViewer::loadDuplicates()
                 thumbsDir.setPath(iterator.filePath());
 
                 findDupes(false);
-                if (isAbortThumbsLoading) {
+                if (stopping()) {
                     goto finish;
                 }
             }
@@ -1170,7 +1186,9 @@ void ThumbsViewer::initThumbs(bool iterative) {
         }
     }
 
+    EPM_TRACE("initThumbs: %d files listed", (int)thumbFileInfoList.size());
     addThumbs(thumbFileInfoList);
+    EPM_TRACE("initThumbs: items added");
 
     if (!iterative) {
         if (!m_desiredThumbPath.isEmpty()) {
@@ -1182,7 +1200,9 @@ void ThumbsViewer::initThumbs(bool iterative) {
         }
     }
     promoteThumbsCount();
+    EPM_TRACE("initThumbs: load visible previews");
     loadVisibleThumbs();
+    EPM_TRACE("initThumbs: visible previews done");
 }
 
 void ThumbsViewer::promoteThumbsCount() {
@@ -1311,7 +1331,7 @@ void ThumbsViewer::findDupes(bool resetCounters)
             m_model->sort(0);
             QApplication::processEvents();
             timer.restart();
-            if (isAbortThumbsLoading)
+            if (stopping())
                 break;
         }
 
@@ -1425,7 +1445,7 @@ void ThumbsViewer::findDupes(bool resetCounters)
             filterRows(m_model->rowCount() - newFiles);
         }
 
-        if (isAbortThumbsLoading) {
+        if (stopping()) {
             break;
         }
     }
@@ -1653,7 +1673,7 @@ void ThumbsViewer::loadThumbsRange() {
          (scrolledForward ? currThumb <= thumbsRangeLast : currThumb >= thumbsRangeFirst);
          scrolledForward ? ++currThumb : --currThumb) {
 
-        if (isAbortThumbsLoading || m_model->rowCount() != currentRowCount || currThumb < 0)
+        if (stopping() || m_model->rowCount() != currentRowCount || currThumb < 0)
             break;
 
         if (isRowHidden(currThumb))
@@ -1913,20 +1933,45 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         // "Invalid object lock" requester from UnLock() (seen when changing drawer while
         // pictures on a USB stick were still loading). On abort, stop waiting instead: the
         // read finishes in the background, on its own copy of the reader, and is thrown away.
+        // EPM (test 21): the file itself is read here, on the main thread, and the thread only
+        // decodes from memory. The "Invalid object lock" requester from UnLock() in "pthread id
+        // #1" came back in test 20 with no thread ever killed, so file access from two threads
+        // at once is the remaining suspect (not proven). Pictures only an Amiga datatype can
+        // read still go by name, because the datatype needs the file.
         auto readThreaded = [&]() {
-            struct Job { QImageReader reader; QImage image; bool ok = false; };
+            struct Job { QByteArray data; QBuffer buffer; QImageReader reader; QImage image; bool ok = false; QString name; };
             auto job = std::make_shared<Job>();
-            job->reader.setFileName(thumbReader.fileName());
+            job->name = thumbReader.fileName();
+            {
+                QFile f(job->name);
+                if (f.size() > 0 && f.size() <= 64 * 1024 * 1024 && f.open(QIODevice::ReadOnly)) {
+                    job->data = f.readAll();
+                    f.close();
+                }
+            }
+            bool fromMemory = false;
+            if (!job->data.isEmpty()) {
+                job->buffer.setBuffer(&job->data);
+                job->buffer.open(QIODevice::ReadOnly);
+                job->reader.setDevice(&job->buffer);
+                fromMemory = job->reader.canRead();
+            }
+            if (!fromMemory) {
+                job->reader.setDevice(nullptr);
+                job->buffer.close();
+                job->data.clear();
+                job->reader.setFileName(job->name);
+            }
             job->reader.setQuality(thumbReader.quality());
             if (thumbReader.scaledSize().isValid())
                 job->reader.setScaledSize(thumbReader.scaledSize());
-            EPM_TRACE("thumb %s: read (thread)", qPrintable(job->reader.fileName()));
+            EPM_TRACE("thumb %s: read (thread, %s)", qPrintable(job->name), fromMemory ? "from memory" : "by name");
             QThread *thread = QThread::create([job]() { job->ok = job->reader.read(&job->image); });
             thread->start();
             while (!thread->wait(30)) {
                 QApplication::processEvents();
-                if (isAbortThumbsLoading) {
-                    EPM_TRACE("thumb %s: abandoned (drawer changed)", qPrintable(job->reader.fileName()));
+                if (stopping()) {
+                    EPM_TRACE("thumb %s: abandoned (drawer changed)", qPrintable(job->name));
                     // let it finish by itself; it deletes itself then (or now, if already done).
                     // Until then it is listed, so quitting waits for it: on AmigaOS a program
                     // must not end while one of its threads still runs.
@@ -1950,7 +1995,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
                 }
             }
             thread->deleteLater();
-            EPM_TRACE("thumb %s: read done (%s)", qPrintable(job->reader.fileName()), job->ok ? "ok" : "failed");
+            EPM_TRACE("thumb %s: read done (%s)", qPrintable(job->name), job->ok ? "ok" : "failed");
             thumb = job->image;
             return job->ok;
         };
@@ -1961,7 +2006,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
             thread->start();
             while (!thread->wait(30)) {
                 QApplication::processEvents();
-                if (isAbortThumbsLoading) {
+                if (stopping()) {
                     thread->terminate();
                     while (!thread->wait(30))
                         QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
@@ -1987,7 +2032,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
 
             thumbReader.setScaledSize(currentThumbSize);
             imageReadOk = shouldStoreThumbnail ? readThreaded() : thumbReader.read(&thumb);
-            if (isAbortThumbsLoading)
+            if (stopping())
                 return false;
 
             if (imageReadOk && !shouldStoreThumbnail) {
@@ -2004,7 +2049,7 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
                 shouldStoreThumbnail = true;
                 thumbReader.setFileName(imageFileName);
                 imageReadOk = readThreaded();
-                if (isAbortThumbsLoading)
+                if (stopping())
                     return false;
             }
         }
