@@ -50,6 +50,7 @@ namespace Settings {
     extern const char optionThumbsLayout[];
     extern const char optionShowImageName[];
     extern const char optionEnableAnimations[];
+    extern const char optionViewerOpenGL[];
     extern const char optionWrapImageList[];
     extern const char optionExifRotationEnabled[];
     extern const char optionExifThumbRotationEnabled[];
@@ -97,6 +98,7 @@ namespace Settings {
     extern unsigned int thumbsPagesReadCount;
     extern bool wrapImageList;
     extern bool enableAnimations;
+    extern bool viewerOpenGL;   // EPM: draw the picture with OpenGL when it is available
     extern bool mouseRotateEnabled;
     extern int defaultSaveQuality;
     extern double slideShowDelay;

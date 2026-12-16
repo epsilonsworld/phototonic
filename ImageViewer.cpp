@@ -46,6 +46,10 @@
 #include "CropDialog.h"
 #include "CropRubberband.h"
 #include "ImageViewer.h"
+#ifndef PHOTOTONIC_NO_GL
+#include <QOpenGLWidget>
+#include <QOpenGLContext>
+#endif
 #include "MessageBox.h"
 #include "MetadataCache.h"
 #include "Settings.h"
@@ -81,6 +85,68 @@ class ClickToClose : public QObject {
 ClickToClose *gs_clickToClose = nullptr;
 
 
+// EPM: the surface the picture is drawn on (see ImageViewer.h)
+class EpmPlainCanvas : public QWidget {
+public:
+    explicit EpmPlainCanvas(ImageViewer *viewer) : QWidget(viewer), m_viewer(viewer) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);   // mouse and wheel go to the viewer
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+protected:
+    void paintEvent(QPaintEvent *) override { m_viewer->paintImage(this); }
+private:
+    ImageViewer *m_viewer;
+};
+
+#ifndef PHOTOTONIC_NO_GL
+class EpmGLCanvas : public QOpenGLWidget {
+public:
+    explicit EpmGLCanvas(ImageViewer *viewer) : QOpenGLWidget(viewer), m_viewer(viewer) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+protected:
+    // same as the OpenGL viewer before: QPainter on the OpenGL widget in paintEvent
+    void paintEvent(QPaintEvent *) override { m_viewer->paintImage(this); }
+private:
+    ImageViewer *m_viewer;
+};
+#endif
+
+bool ImageViewer::usesOpenGL()
+{
+    static int state = -1;
+    if (state < 0) {
+        state = 0;
+#ifndef PHOTOTONIC_NO_GL
+        if (!Settings::viewerOpenGL) {
+            qInfo("Picture viewer: OpenGL switched off in the settings");
+        } else if (qEnvironmentVariableIsSet("EPM_NOGL")) {
+            qInfo("Picture viewer: OpenGL switched off (EPM_NOGL is set)");
+        } else {
+            // a test context tells whether ogles2.library (Warp3D Nova) can be used at all
+            QOpenGLContext test;
+            if (test.create())
+                state = 1;
+            else
+                qInfo("Picture viewer: OpenGL is not available, drawing without it");
+        }
+#endif
+    }
+    return state == 1;
+}
+
+void ImageViewer::viewUpdate()
+{
+    if (m_canvas)
+        m_canvas->update();
+}
+
+void ImageViewer::viewRepaint()
+{
+    if (m_canvas)
+        m_canvas->repaint();
+}
+
 ImageViewer::ImageViewer(QWidget *parent) : ImageViewerBase(parent) {
 
     if (!gs_clickToClose)
@@ -105,6 +171,15 @@ ImageViewer::ImageViewer(QWidget *parent) : ImageViewerBase(parent) {
     setAutoFillBackground(true);
 
     setBackgroundColor();
+
+#ifndef PHOTOTONIC_NO_GL
+    if (usesOpenGL())
+        m_canvas = new EpmGLCanvas(this);
+    else
+#endif
+        m_canvas = new EpmPlainCanvas(this);
+    m_canvas->setGeometry(rect());
+    m_canvas->lower();   // the name label, feedback and crop frame stay on top
 
     myFilenameLabel = new QLabel(this);
     myFilenameLabel->setVisible(Settings::showImageName);
@@ -201,7 +276,7 @@ void ImageViewer::zoomTo(ImageViewer::ZoomMode mode, QPoint focus, int duration)
 void ImageViewer::rotateTo(qreal r, Rotate direction) {
     if (direction == Direct) {
         m_rotation = r;
-        update();
+        viewUpdate();
         return;
     }
     // wrap the starting angle for the animation, so we don't rotate backwards
@@ -217,7 +292,7 @@ void ImageViewer::rotateTo(qreal r, Rotate direction) {
             if (rotator->state() != QAbstractAnimation::Running)
                     return;
             m_rotation = value.toReal();
-            update();
+            viewUpdate();
         });
         connect(rotator, &QObject::destroyed, [_LCD_]() {rotator = nullptr;});
     }
@@ -267,7 +342,7 @@ void ImageViewer::resizeImage(QPoint focus) {
         setImagePosition(QPoint(x,y));
     }
     m_currentImageSize = imageSize;
-    update();
+    viewUpdate();
 }
 
 void ImageViewer::scaleImage(QSize newSize) {
@@ -279,6 +354,8 @@ void ImageViewer::scaleImage(QSize newSize) {
 
 void ImageViewer::resizeEvent(QResizeEvent *event) {
     ImageViewerBase::resizeEvent(event);
+    if (m_canvas)
+        m_canvas->setGeometry(rect());
     const bool mapCrop = cropRubberBand && cropRubberBand->isVisibleTo(this);
     QRect isoCropRect;
     if (mapCrop) {
@@ -548,7 +625,7 @@ void ImageViewer::colorize() {
                                         viewerImage.height(), viewerImage.bytesPerLine(),
                                         viewerImage.format()));
                         resizeImage();
-                        repaint();
+                        viewRepaint();
                     }
                     break;
                 }
@@ -609,14 +686,14 @@ void ImageViewer::setImage(const QImage &i)
                 if (fadeAnimator->state() != QAbstractAnimation::Running)
                     return;
                 m_fadeout = value.toFloat();
-                update();
+                viewUpdate();
             });
             connect(fadeAnimator, &QVariantAnimation::finished, [this]() {m_prevImage = QImage();});
             connect(fadeAnimator, &QObject::destroyed, [_LCD_]() {fadeAnimator = nullptr;});
         }
         fadeAnimator->start();
     } else {
-        update();
+        viewUpdate();
     }
 }
 
@@ -649,7 +726,7 @@ QTransform ImageViewer::transformation(const QImage &img, const QSize &sz, const
 
 void ImageViewer::setImagePosition(const QPoint &p) {
     m_currentImagePos = p;
-    update();
+    viewUpdate();
 }
 
 void ImageViewer::reload() {
@@ -1268,7 +1345,7 @@ void ImageViewer::applyCropAndRotation() {
 
 bool ImageViewer::flip(Qt::Orientations o) {
     m_flip ^= o;
-    update();
+    viewUpdate();
     QStringList feedback;
     if (o & Qt::Horizontal)
         feedback << ((m_flip & Qt::Horizontal) ? tr("Flipped Horizontally") : tr("Unflipped Horizontally"));
@@ -1284,7 +1361,7 @@ void ImageViewer::configureLetterbox() {
         dlg = new CropDialog(this);
         connect(dlg, &CropDialog::valuesChanged, [this](int left, int top, int right, int bottom) {
             m_letterbox = QRect(QPoint(left, top), QPoint(100-right, 100-bottom));
-            update();
+            viewUpdate();
         });
     }
     dlg->exec();
@@ -1328,7 +1405,7 @@ void ImageViewer::mouseMoveEvent(QMouseEvent *event) {
             m_rotation -= int(360*m_rotation)/360;
         if (m_rotation < 0)
             m_rotation += 360.0;
-        update();
+        viewUpdate();
         setFeedback(tr("Rotation %1°").arg(qRound(m_rotation)));
         // qDebug() << "image center" << fulcrum << "line" << vector << "angle" << vector.angle() << "geom" << geometry();
 
@@ -1602,12 +1679,20 @@ QSize ImageViewer::sizeHint() const
 
 void ImageViewer::paintEvent(QPaintEvent *ev)
 {
+    // the picture is drawn by the canvas (paintImage); the viewer itself only has its
+    // background, filled by autoFillBackground
+    Q_UNUSED(ev);
+}
+
+void ImageViewer::paintImage(QPaintDevice *device)
+{
+    QPainter painter(device);
+    // the background first: the canvas covers the whole viewer, also with no picture
+    painter.fillRect(rect(), palette().color(backgroundRole()));
     float scale = qMax(float(m_currentImageSize.width()) / m_currentImage.width(), float(m_currentImageSize.height()) / m_currentImage.height());
     if (scale == 0.0f)
         return;
 
-    QPainter painter(this);
-    painter.fillRect(rect(), palette().color(backgroundRole()));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     QRect clip = rect();
     clip.adjust(qRound(width()*m_letterbox.x()/100.0),

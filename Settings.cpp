@@ -31,6 +31,7 @@ namespace Settings {
     const char optionThumbsLayout[] = "optionThumbsLayout";
     const char optionShowImageName[] = "optionShowImageName";
     const char optionEnableAnimations[] = "enableAnimations";
+    const char optionViewerOpenGL[] = "viewerOpenGL";
     const char optionWrapImageList[] = "wrapImageList";
     const char optionExifRotationEnabled[] = "exifRotationEnabled";
     const char optionExifThumbRotationEnabled[] = "exifThumbRotationEnabled";
@@ -78,6 +79,7 @@ namespace Settings {
     unsigned int thumbsPagesReadCount;
     bool wrapImageList;
     bool enableAnimations;
+    bool viewerOpenGL = true;
     bool mouseRotateEnabled = false;
     int defaultSaveQuality;
     double slideShowDelay;

@@ -25,13 +25,11 @@ class QThread;
 #include <QAction>
 #include <QMenu>
 #include <QLabel>
-#ifdef PHOTOTONIC_NO_GL
 #include <QWidget>
+// EPM: one program for both drawing modes. The viewer is a plain widget; the picture is
+// drawn on an inner canvas, which is an OpenGL widget when OpenGL can be used (and is
+// switched on in the settings), otherwise a plain widget. Everything else is shared.
 typedef QWidget ImageViewerBase;
-#else
-#include <QOpenGLWidget>
-typedef QOpenGLWidget ImageViewerBase;
-#endif
 #include <QPointer>
 #include <QTransform>
 
@@ -84,7 +82,10 @@ public:
     void setFeedback(QString feedbackString, int timeLimited = 3000);
     void setInfo(QString infoString);
     void showFileName(bool yesno) { myFilenameLabel->setVisible(yesno); }
-    void showGrid(bool show) { m_showGrid = show; update(); }
+    void showGrid(bool show) { m_showGrid = show; viewUpdate(); }
+    // EPM: true when the picture is drawn with OpenGL (decided once, at the first viewer)
+    static bool usesOpenGL();
+    void paintImage(QPaintDevice *device);
     void slideImage(QPoint delta);
     float zoom() const { return m_zoom; }
     ZoomMode zoomMode() const { return m_zoomMode; }
@@ -124,6 +125,9 @@ protected:
     void mousePressEvent(QMouseEvent *event);
     void mouseReleaseEvent(QMouseEvent *event);
     void paintEvent(QPaintEvent *event) override;
+    void viewUpdate();
+    void viewRepaint();
+    QWidget *m_canvas = nullptr;
     void resizeEvent(QResizeEvent *event);
     void showEvent(QShowEvent *event);
     QSize sizeHint() const override;

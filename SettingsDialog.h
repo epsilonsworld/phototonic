@@ -65,6 +65,7 @@ private:
     QColor thumbsTextColor;
     QCheckBox *wrapListCheckBox;
     QCheckBox *enableAnimCheckBox;
+    QCheckBox *viewerOpenGLCheckBox;
     QCheckBox *enableExifCheckBox;
     QCheckBox *enableThumbExifCheckBox;
     QCheckBox *showImageNameCheckBox;

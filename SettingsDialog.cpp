@@ -90,6 +90,11 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     enableAnimCheckBox = new QCheckBox(tr("Enable GIF animation"), this);
     enableAnimCheckBox->setChecked(Settings::enableAnimations);
 
+    // EPM: OpenGL for the picture viewer; the viewer picks its drawing surface once, at start
+    viewerOpenGLCheckBox = new QCheckBox(tr("Draw pictures with OpenGL (Warp3D Nova); applies after a restart"), this);
+    viewerOpenGLCheckBox->setChecked(Settings::viewerOpenGL);
+    viewerOpenGLCheckBox->setToolTip(tr("Switch off if pictures draw slowly or wrongly. Without Warp3D Nova pictures are always drawn without OpenGL."));
+
     // Enable image Exif rotation
     enableExifCheckBox = new QCheckBox(tr("Rotate image according to Exif orientation value"), this);
     enableExifCheckBox->setChecked(Settings::exifRotationEnabled);
@@ -152,6 +157,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent) {
     viewerOptsBox->addLayout(backgroundColorHBox);
     viewerOptsBox->addWidget(enableExifCheckBox);
     viewerOptsBox->addWidget(enableAnimCheckBox);
+    viewerOptsBox->addWidget(viewerOpenGLCheckBox);
     viewerOptsBox->addWidget(showImageNameCheckBox);
     viewerOptsBox->addWidget(scrollZoomCheckBox);
     viewerOptsBox->addWidget(wrapListCheckBox);
@@ -443,6 +449,7 @@ void SettingsDialog::saveSettings() {
     if (Settings::imageToolActions.isEmpty())
         Settings::imageToolActions = defaultImageToolActions();
     Settings::enableAnimations = enableAnimCheckBox->isChecked();
+    Settings::viewerOpenGL = viewerOpenGLCheckBox->isChecked();
     Settings::exifRotationEnabled = enableExifCheckBox->isChecked();
     Settings::exifThumbRotationEnabled = enableThumbExifCheckBox->isChecked();
     Settings::showImageName = showImageNameCheckBox->isChecked();

@@ -2772,6 +2772,7 @@ void Phototonic::writeSettings() {
     Settings::setValue(Settings::optionThumbsPagesReadCount, (int) Settings::thumbsPagesReadCount);
     Settings::setValue(Settings::optionThumbsLayout, (int) Settings::thumbsLayout);
     Settings::setValue(Settings::optionEnableAnimations, (bool) Settings::enableAnimations);
+    Settings::setValue(Settings::optionViewerOpenGL, (bool) Settings::viewerOpenGL);
     Settings::setValue(Settings::optionExifRotationEnabled, (bool) Settings::exifRotationEnabled);
     Settings::setValue(Settings::optionExifThumbRotationEnabled,
                                     (bool) Settings::exifThumbRotationEnabled);
@@ -2872,6 +2873,7 @@ void Phototonic::readSettings() {
 
     Settings::viewerBackgroundColor = Settings::value(Settings::optionViewerBackgroundColor, QColor(39,39,39)).value<QColor>();
     Settings::enableAnimations = Settings::value(Settings::optionEnableAnimations, true).toBool();
+    Settings::viewerOpenGL = Settings::value(Settings::optionViewerOpenGL, true).toBool();
     Settings::exifRotationEnabled = Settings::value(Settings::optionExifRotationEnabled, true).toBool();
     Settings::exifThumbRotationEnabled = Settings::value(Settings::optionExifThumbRotationEnabled, true).toBool();
     Settings::thumbsLayout = Settings::value(Settings::optionThumbsLayout, ThumbsViewer::Classic).toInt();
