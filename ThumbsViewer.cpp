@@ -21,6 +21,21 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QFile>
+#ifdef __amigaos4__
+#include "amiga/epmdosfile.h"
+// EPM: a HEIC/HEIF photo (the 12 bytes at its start: size, "ftyp", brand)
+static bool epmIsHeif(const QByteArray &h)
+{
+    if (h.size() < 12 || h.mid(4, 4) != "ftyp")
+        return false;
+    static const char *brands[] = { "heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1" };
+    const QByteArray b = h.mid(8, 4);
+    for (const char *x : brands)
+        if (b == x)
+            return true;
+    return false;
+}
+#endif
 #include <QCollator>
 #include <QColorSpace>
 #include <QDirIterator>
@@ -1938,6 +1953,18 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         thumbReader.setFileName(imageFileName);
         thumbReader.setQuality(50); // 50 is the threshold where Qt does fast decoding, but still good scaling
         EPM_TRACE("thumb %s: size", qPrintable(imageFileName));
+#ifdef __amigaos4__
+        if (epmIsHeif(EpmDosFile::readHead(imageFileName, 12))) {
+            // EPM: only the file's index is needed for the size (see readThreaded)
+            EpmDosFile f(imageFileName);
+            if (f.open(QIODevice::ReadOnly)) {
+                QImageReader r(&f, "heic");
+                origThumbSize = r.size();
+                EPM_TRACE("thumb %s: size %dx%d (%d KB read)", qPrintable(imageFileName),
+                          origThumbSize.width(), origThumbSize.height(), int(f.bytesFetched() / 1024));
+            }
+        } else
+#endif
         origThumbSize = thumbReader.size();
         currentThumbSize = origThumbSize;
 
@@ -1968,24 +1995,32 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         // at once is the remaining suspect (not proven). Pictures only an Amiga datatype can
         // read still go by name, because the datatype needs the file.
         auto readThreaded = [&]() {
-            struct Job { QByteArray data; QBuffer buffer; QImageReader reader; QImage image; bool ok = false; QString name; };
+            // (reader is declared last so it goes first, before the devices it reads from)
+            struct Job { QByteArray data; QBuffer buffer; std::unique_ptr<EpmDosFile> dos; QImageReader reader;
+                         QImage image; bool ok = false; QString name; };
             auto job = std::make_shared<Job>();
             job->name = thumbReader.fileName();
-            {
-                QFile f(job->name);
-                if (f.size() > 0 && f.size() <= 64 * 1024 * 1024 && f.open(QIODevice::ReadOnly)) {
-                    job->data = f.readAll();
-                    f.close();
+            // EPM (test 23): files are read with AmigaDOS directly (EpmDosFile), in 64 KB pieces.
+            // HEIC photos are not read whole: the thread reads just the parts it needs (for a
+            // preview, the file's index and the small picture stored in it), piece by piece.
+            bool fromMemory = false, piecewise = false;
+            if (epmIsHeif(EpmDosFile::readHead(job->name, 12))) {
+                job->dos.reset(new EpmDosFile(job->name));
+                if (job->dos->open(QIODevice::ReadOnly)) {
+                    job->reader.setDevice(job->dos.get());
+                    job->reader.setFormat("heic");
+                    piecewise = true;
                 }
+            } else {
+                job->data = EpmDosFile::readAll(job->name, 64 * 1024 * 1024);
             }
-            bool fromMemory = false;
-            if (!job->data.isEmpty()) {
+            if (!piecewise && !job->data.isEmpty()) {
                 job->buffer.setBuffer(&job->data);
                 job->buffer.open(QIODevice::ReadOnly);
                 job->reader.setDevice(&job->buffer);
                 fromMemory = job->reader.canRead();
             }
-            if (!fromMemory) {
+            if (!fromMemory && !piecewise) {
                 job->reader.setDevice(nullptr);
                 job->buffer.close();
                 job->data.clear();
@@ -1994,7 +2029,8 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
             job->reader.setQuality(thumbReader.quality());
             if (thumbReader.scaledSize().isValid())
                 job->reader.setScaledSize(thumbReader.scaledSize());
-            EPM_TRACE("thumb %s: read (thread, %s)", qPrintable(job->name), fromMemory ? "from memory" : "by name");
+            EPM_TRACE("thumb %s: read (thread, %s, %d KB)", qPrintable(job->name),
+                      piecewise ? "in pieces" : fromMemory ? "from memory" : "by name", int(job->data.size() / 1024));
             QThread *thread = QThread::create([job]() { job->ok = job->reader.read(&job->image); });
             thread->start();
             while (!thread->wait(30)) {
@@ -2024,7 +2060,8 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
                 }
             }
             thread->deleteLater();
-            EPM_TRACE("thumb %s: read done (%s)", qPrintable(job->name), job->ok ? "ok" : "failed");
+            EPM_TRACE("thumb %s: read done (%s%s)", qPrintable(job->name), job->ok ? "ok" : "failed",
+                      job->dos ? qPrintable(QString(", %1 KB read").arg(job->dos->bytesFetched() / 1024)) : "");
             thumb = job->image;
             return job->ok;
         };

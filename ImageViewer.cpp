@@ -55,6 +55,7 @@
 #include "Settings.h"
 #ifdef __amigaos4__
 #include "amiga/epmjpeg.h"
+#include "amiga/epmdosfile.h"
 #endif
 
 
@@ -770,7 +771,16 @@ void ImageViewer::reload() {
         }
     }
 
+#ifdef __amigaos4__
+    // EPM: read the picture with AmigaDOS directly (EpmDosFile), not through clib4: the read
+    // runs in a thread, and clib4's file handling from threads is the main suspect for the
+    // "Invalid object lock" requesters on USB sticks. HEIC photos are read piece by piece.
+    EpmDosFile dosFile(fullImagePath);
+    QImageReader imageReader;
+    epmAttachReader(imageReader, dosFile, fullImagePath);
+#else
     QImageReader imageReader(fullImagePath);
+#endif
     if (batchMode && imageReader.supportsAnimation()) {
         //: this is a warning on the console
         qWarning() << tr("skipping animation in batch mode:") << fullImagePath;
@@ -1010,7 +1020,14 @@ void ImageViewer::preload(QString imageFileName) {
         return;
     }*/
 
+#ifdef __amigaos4__
+    EpmDosFile dosFile(m_preloadedPath);   // see reload()
+    QImageReader imageReader;
+    if (!m_preloadedPath.isEmpty())
+        epmAttachReader(imageReader, dosFile, m_preloadedPath);
+#else
     QImageReader imageReader(m_preloadedPath);
+#endif
     if (m_preloadedPath.isEmpty() || imageReader.supportsAnimation()) {
         m_preloadedImage = QImage();
         m_preloadedPath.clear();

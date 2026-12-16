@@ -18,6 +18,9 @@
 
 #include <QBuffer>
 #include <QFile>
+#ifdef __amigaos4__
+#include "amiga/epmdosfile.h"
+#endif
 #include <QDateTime>
 #include <QImageReader>
 #include <QImageWriter>
@@ -97,6 +100,12 @@ public:
 // must live as long as the Exiv2 image. Big files (rare for previews) still go by path.
 static Exiv2ImagePtr openForReading(const QString &path, QByteArray &holder)
 {
+#ifdef __amigaos4__
+    holder = EpmDosFile::readAll(path, 16 * 1024 * 1024);   // AmigaDOS, 64 KB pieces
+    if (!holder.isEmpty())
+        return Exiv2::ImageFactory::open(reinterpret_cast<const Exiv2::byte *>(holder.constData()),
+                                         holder.size());
+#else
     QFile f(path);
     if (f.size() > 0 && f.size() <= 16 * 1024 * 1024 && f.open(QIODevice::ReadOnly)) {
         holder = f.readAll();
@@ -105,6 +114,7 @@ static Exiv2ImagePtr openForReading(const QString &path, QByteArray &holder)
             return Exiv2::ImageFactory::open(reinterpret_cast<const Exiv2::byte *>(holder.constData()),
                                              holder.size());
     }
+#endif
     return Exiv2::ImageFactory::open(path.toStdString());
 }
 
@@ -152,6 +162,14 @@ const QSet<QString> &tags(const QString &imageFileName) {
 #define WARN_WRITE "Error writing metadata to image"
 
 QImage thumbnail(const QString &imageFullPath) {
+#ifdef __amigaos4__
+    {   // EPM: HEIC/HEIF previews come from the small picture inside the file (see the HEIF
+        // plugin); looking for an Exif thumbnail as well meant reading the whole photo first
+        const QString lower = imageFullPath.toLower();
+        if (lower.endsWith(".heic") || lower.endsWith(".heif") || lower.endsWith(".hif") || lower.endsWith(".avif"))
+            return QImage();
+    }
+#endif
     // EPM: a preview asked for the Exif thumbnail up to four times per picture (both loading
     // passes, each directly and via the thumbnail cache lookup), each time parsing the file
     // again. The metadata cache already knows whether there is one; the last few found are kept.

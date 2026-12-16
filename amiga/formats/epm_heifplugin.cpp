@@ -28,6 +28,47 @@ static bool heifSignature(const QByteArray &h)
         || brand == "heis" || brand == "mif1" || brand == "msf1";
 }
 
+
+// EPM: libheif reads through the device piece by piece (heif_context_read_from_reader) instead
+// of having the whole file first: for a thumbnail only the file's index and the small preview
+// picture inside it are read. On a USB stick reading the whole 2 MB photo (twice: once to get
+// its size, once to decode it) is what made HEIC previews slow.
+namespace {
+struct DevReader {
+    QIODevice *dev;
+    qint64 base;
+    QByteArray all;   // only for devices that can't seek
+    static int64_t position(void *u) { auto r = static_cast<DevReader *>(u); return r->dev->pos() - r->base; }
+    static int read(void *data, size_t size, void *u)
+    {
+        auto r = static_cast<DevReader *>(u);
+        return r->dev->read(static_cast<char *>(data), qint64(size)) == qint64(size) ? 0 : -1;
+    }
+    static int seek(int64_t position, void *u)
+    {
+        auto r = static_cast<DevReader *>(u);
+        return r->dev->seek(r->base + position) ? 0 : -1;
+    }
+    static heif_reader_grow_status wait(int64_t target, void *u)
+    {
+        auto r = static_cast<DevReader *>(u);
+        return target <= r->dev->size() - r->base ? heif_reader_grow_status_size_reached
+                                                 : heif_reader_grow_status_size_beyond_eof;
+    }
+};
+const heif_reader gs_devReader = { 1, DevReader::position, DevReader::read, DevReader::seek, DevReader::wait };
+
+// Opens the device's HEIF file in ctx; reader must stay alive while ctx is used
+heif_error readContext(heif_context *ctx, DevReader *reader)
+{
+    if (reader->dev->isSequential()) {   // can't seek: fall back to reading it all
+        reader->all = reader->dev->readAll();
+        return heif_context_read_from_memory_without_copy(ctx, reader->all.constData(), size_t(reader->all.size()), nullptr);
+    }
+    return heif_context_read_from_reader(ctx, &gs_devReader, reader, nullptr);
+}
+}
+
 class EpmHeifHandler : public QImageIOHandler
 {
 public:
@@ -42,9 +83,9 @@ public:
 
     bool read(QImage *out) override
     {
-        const QByteArray data = device()->readAll();
-        if (data.isEmpty())
+        if (!device())
             return false;
+        DevReader reader{ device(), device()->pos(), {} };
         heif_context *ctx = heif_context_alloc();
         // EPM: no decoding threads - libheif starts them with std::thread (native AmigaOS processes
         // outside clib4), and freeing their memory when they ended crashed in clib4 on the X1000.
@@ -52,7 +93,7 @@ public:
         bool ok = false;
         heif_image_handle *handle = nullptr;
         heif_image *img = nullptr;
-        heif_error err = heif_context_read_from_memory_without_copy(ctx, data.constData(), size_t(data.size()), nullptr);
+        heif_error err = readContext(ctx, &reader);
         if (err.code == heif_error_Ok)
             err = heif_context_get_primary_image_handle(ctx, &handle);
         if (err.code != heif_error_Ok)
@@ -144,19 +185,21 @@ public:
         if (option == ImageTransformation)
             return int(QImageIOHandler::TransformationNone);   // already applied
         if (option == Size && device()) {
-            const QByteArray data = device()->peek(device()->size() > 0 ? int(qMin<qint64>(device()->size(), 64 * 1024 * 1024)) : 0);
+            const qint64 start = device()->pos();
+            DevReader reader{ device(), start, {} };
             QSize s;
             heif_context *ctx = heif_context_alloc();
             // EPM: no decoding threads - libheif starts them with std::thread (native AmigaOS processes
             // outside clib4), and freeing their memory when they ended crashed in clib4 on the X1000.
             heif_context_set_max_decoding_threads(ctx, 0);
             heif_image_handle *handle = nullptr;
-            if (heif_context_read_from_memory_without_copy(ctx, data.constData(), size_t(data.size()), nullptr).code == heif_error_Ok
+            if (readContext(ctx, &reader).code == heif_error_Ok
                 && heif_context_get_primary_image_handle(ctx, &handle).code == heif_error_Ok) {
                 s = QSize(heif_image_handle_get_width(handle), heif_image_handle_get_height(handle));
                 heif_image_handle_release(handle);
             }
             heif_context_free(ctx);
+            device()->seek(start);   // leave the device where it was for read()
             return s;
         }
         return QVariant();

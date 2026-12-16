@@ -247,6 +247,8 @@ QString deviceFileName(QIODevice *dev)
 {
     if (QFile *f = qobject_cast<QFile *>(dev))
         return f->fileName();
+    if (dev)   // EPM: EpmDosFile (amiga/epmdosfile.h)
+        return dev->property("epmFileName").toString();
     return QString();
 }
 
