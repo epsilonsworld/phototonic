@@ -523,6 +523,8 @@ void ThumbsViewer::reload(bool iterative) {
     scrollDelay->stop();
     disconnect(verticalScrollBar(), SIGNAL(valueChanged(int)), scrollDelay, SLOT(start()));
     m_busy = true;
+    if (!isClosing)
+        m_stopForReload = false;   // EPM: the old listing has ended; this one must run (iterative too)
 
     if (!iterative)
         loadPrepare();
@@ -1533,6 +1535,33 @@ const QBitArray &ThumbsViewer::signature(const QString &imagePath) {
 
 
 void ThumbsViewer::scanForSort(UserRoles role) {
+    if (role == DateTimeOriginal) {
+        // EPM: the date taken is read on demand (see addThumb)
+        QProgressDialog progress(tr("Reading dates..."), tr("Abort"), 0, m_model->rowCount(), this);
+        QElapsedTimer timer;
+        timer.start();
+        qint64 totalTime = 0;
+        for (int i = 0; i < m_model->rowCount(); ++i) {
+            QStandardItem *item = m_model->item(i);
+            if (!item || item->data(DateTimeOriginal).isValid())
+                continue;
+            const QString filename = item->data(FileNameRole).toString();
+            qint64 exifTime = Metadata::dateTimeOriginal(filename);
+            if (!exifTime)
+                exifTime = QFileInfo(filename).birthTime().toSecsSinceEpoch();
+            item->setData(exifTime, DateTimeOriginal);
+            if (timer.elapsed() > 30) {
+                if ((totalTime += timer.elapsed()) > 500)
+                    progress.show();
+                progress.setValue(i);
+                QApplication::processEvents();
+                if (progress.wasCanceled())
+                    return;
+                timer.restart();
+            }
+        }
+        return;
+    }
     if (role != HistogramRole && role != BrightnessRole)
         return;
 
@@ -2125,6 +2154,12 @@ int ThumbsViewer::addThumbs(const QFileInfoList &fileInfos) {
             filterRows(batchStart, batchEnd);
             batchStart = batchEnd;
             QApplication::processEvents();
+            if (m_stopForReload || isClosing) {
+                // EPM: another drawer was chosen (only that: a plain abort() just stops previews) while this one was still being listed: stop
+                // here instead of listing (and reading the details of) the rest of it.
+                EPM_TRACE("addThumbs: stopped after %d of %d files", i + 1, (int)fileInfos.size());
+                break;
+            }
             /** @todo: nice idea, but doesn't work
             totalTime += timer.elapsed();
             if (totalTime > 500) { // if this takes too long
@@ -2145,7 +2180,10 @@ int ThumbsViewer::addThumbs(const QFileInfoList &fileInfos) {
 
 QStandardItem * ThumbsViewer::addThumb(const QFileInfo &thumbFileInfo) {
 
-    Metadata::cache(thumbFileInfo.filePath());
+    // EPM: the photo details (Exif) are no longer read for every file while the drawer is listed:
+    // that took about 40 ms per file on the A1222 (over a minute for 1857 photos). They are read
+    // when a preview is made, a filter or sort needs them, or the picture is opened.
+    const bool wantExifDate = m_model->sortRole() == DateTimeOriginal;
 
     QStandardItem *thumbItem = new PStandardItem();
     thumbItem->setData(false, LoadedRole);
@@ -2153,10 +2191,12 @@ QStandardItem * ThumbsViewer::addThumb(const QFileInfo &thumbFileInfo) {
     thumbItem->setData(thumbFileInfo.suffix(), TypeRole);
     thumbItem->setData(thumbFileInfo.lastModified(), TimeRole);
     thumbItem->setData(thumbFileInfo.filePath(), FileNameRole);
-    qint64 exifTime = Metadata::dateTimeOriginal(thumbFileInfo.filePath());
-    if (!exifTime)
-        exifTime = thumbFileInfo.birthTime().toSecsSinceEpoch();
-    thumbItem->setData(exifTime, DateTimeOriginal);
+    if (wantExifDate) {
+        qint64 exifTime = Metadata::dateTimeOriginal(thumbFileInfo.filePath());
+        if (!exifTime)
+            exifTime = thumbFileInfo.birthTime().toSecsSinceEpoch();
+        thumbItem->setData(exifTime, DateTimeOriginal);
+    }   // otherwise scanForSort(DateTimeOriginal) fills it in when sorting by date taken
     thumbItem->setSizeHint(itemSizeHint());
 
     if (Settings::thumbsLayout != Squares) {

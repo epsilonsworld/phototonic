@@ -236,6 +236,20 @@ void Phototonic::epmSelfTest()
               "find duplicates", v.join(", "));
     } });
     steps->append({ [this]() { m_findDupesAction->trigger(); }, []() {} });
+    steps->append({ []() {}, [this]() {   // date taken is read on demand when sorting by it
+        QAbstractItemModel *m = thumbsViewer->model();
+        int unset = 0;
+        for (int i = 0; i < m->rowCount(); ++i)
+            if (!m->data(m->index(i, 0), ThumbsViewer::DateTimeOriginal).isValid())
+                ++unset;
+        thumbsViewer->scanForSort(ThumbsViewer::DateTimeOriginal);
+        QString got;
+        for (int i = 0; i < m->rowCount(); ++i)
+            if (m->data(m->index(i, 0), ThumbsViewer::FileNameRole).toString().endsWith("/work.jpg"))
+                got = QDateTime::fromSecsSinceEpoch(m->data(m->index(i, 0), ThumbsViewer::DateTimeOriginal).toLongLong()).toString(Qt::ISODate);
+        check(unset > 0 && got == "2024-05-06T07:08:09", "date taken read when sorting by it",
+              QString("%1 not read while listing; work.jpg %2").arg(unset).arg(got));
+    } });
     steps->append({ [this, dir]() { imageViewer->loadImage(dir + "/gray.png"); }, [this, before]() {
         *before = imageViewer->viewerImage.copy();
         Settings::colorsActive = true;

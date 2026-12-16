@@ -1705,6 +1705,8 @@ void Phototonic::sortThumbnails() {
         thumbsViewer->scanForSort(ThumbsViewer::HistogramRole);
     else if (thumbModel->sortRole() == ThumbsViewer::BrightnessRole || thumbModel->sortRole() == ThumbsViewer::ColorRole)
         thumbsViewer->scanForSort(ThumbsViewer::BrightnessRole);
+    else if (thumbModel->sortRole() == ThumbsViewer::DateTimeOriginal)
+        thumbsViewer->scanForSort(ThumbsViewer::DateTimeOriginal);
 
     thumbModel->sort(0, (thumbsViewer->thumbsSortFlags & QDir::Reversed) ? Qt::DescendingOrder : Qt::AscendingOrder);
     thumbsViewer->loadVisibleThumbs(-1);
