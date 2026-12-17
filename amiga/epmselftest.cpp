@@ -6,6 +6,7 @@
 //   dupA.jpg dupB.jpg (identical) anim.gif (3 frames) pic.bmp pic.tif pic.webp sample.heic
 //   ham.iff  Sub/sub.png
 #ifdef __amigaos4__
+#include <QDockWidget>
 #include "Phototonic.h"
 #include "ThumbsViewer.h"
 #include "ImageViewer.h"
@@ -271,6 +272,15 @@ void Phototonic::epmSelfTest()
         const QString from = dir + "/work.jpg", to = dir + "/photo_" + d + ".jpg";
         QFile::remove(to);
         check(QFile::rename(from, to) && QFile::exists(to), "rename to a %date name", QFileInfo(to).fileName());
+    } });
+    // the viewer moves into the Preview panel and back (on the A1222 with OpenGL this crashed
+    // in ogles2.library in test 23)
+    steps->append({ [this]() { imagePreviewDock->setVisible(true); }, [this]() {
+        check(imagePreviewDock->isVisible() && imagePreviewDock->widget() == imageViewer,
+              "picture moves into the Preview panel", imagePreviewDock->isVisible() ? "shown" : "not shown");
+    } });
+    steps->append({ [this]() { imagePreviewDock->setVisible(false); }, [this]() {
+        check(!imagePreviewDock->isVisible(), "Preview panel closes again", "");
     } });
 
     // runner: start a step, wait until the thumbnails are idle for 2 s (at most 10 min), finish it

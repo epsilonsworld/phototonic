@@ -173,14 +173,7 @@ ImageViewer::ImageViewer(QWidget *parent) : ImageViewerBase(parent) {
 
     setBackgroundColor();
 
-#ifndef PHOTOTONIC_NO_GL
-    if (usesOpenGL())
-        m_canvas = new EpmGLCanvas(this);
-    else
-#endif
-        m_canvas = new EpmPlainCanvas(this);
-    m_canvas->setGeometry(rect());
-    m_canvas->lower();   // the name label, feedback and crop frame stay on top
+    makeCanvas(usesOpenGL());
 
     myFilenameLabel = new QLabel(this);
     myFilenameLabel->setVisible(Settings::showImageName);
@@ -351,6 +344,49 @@ void ImageViewer::scaleImage(QSize newSize) {
     refresh();
     setFeedback(tr("New image size: %1x%2").arg(origImage.width()).arg(origImage.height()));
     emit imageEdited(true);
+}
+
+void ImageViewer::makeCanvas(bool openGL)
+{
+    const bool shown = m_canvas && m_canvas->isVisible();
+    delete m_canvas;
+#ifndef PHOTOTONIC_NO_GL
+    if (openGL)
+        m_canvas = new EpmGLCanvas(this);
+    else
+#endif
+        m_canvas = new EpmPlainCanvas(this);
+    m_canvas->setGeometry(rect());
+    m_canvas->lower();   // the name label, feedback and crop frame stay on top
+    if (shown)
+        m_canvas->show();
+}
+
+// EPM: the OpenGL canvas must not be moved to another window part (the Preview panel, and back):
+// on the A1222, Phototonic crashed in ogles2.library when the moved OpenGL widget drew straight
+// away, before its OpenGL context was set up again (test 23 crash log: QDockWidget::setWidget ->
+// paint -> shader compile). So it is taken out before the move and made fresh afterwards.
+bool ImageViewer::event(QEvent *event)
+{
+#ifndef PHOTOTONIC_NO_GL
+    if (event->type() == QEvent::ParentAboutToChange) {
+        if (dynamic_cast<EpmGLCanvas *>(m_canvas)) {
+            makeCanvas(false);
+            m_glAfterMove = true;
+        }
+    } else if (event->type() == QEvent::ParentChange) {
+        if (m_glAfterMove) {
+            m_glAfterMove = false;
+            QTimer::singleShot(0, this, [this]() {
+                if (!dynamic_cast<EpmGLCanvas *>(m_canvas) && usesOpenGL()) {
+                    makeCanvas(true);
+                    viewUpdate();
+                }
+            });
+        }
+    }
+#endif
+    return ImageViewerBase::event(event);
 }
 
 void ImageViewer::resizeEvent(QResizeEvent *event) {

@@ -128,7 +128,10 @@ protected:
     void viewUpdate();
     void viewRepaint();
     QWidget *m_canvas = nullptr;
+    bool m_glAfterMove = false;
     void resizeEvent(QResizeEvent *event);
+    bool event(QEvent *event) override;
+    void makeCanvas(bool openGL);
     void showEvent(QShowEvent *event);
     QSize sizeHint() const override;
 
