@@ -96,7 +96,8 @@ public:
         TimeRole,
         HistogramRole,
         ColorRole,
-        DateTimeOriginal
+        DateTimeOriginal,
+        EpmProbedRole   // EPM: size found by the first (cached previews only) pass; no usable Exif preview
     };
     enum ThumbnailLayouts {
         Classic,

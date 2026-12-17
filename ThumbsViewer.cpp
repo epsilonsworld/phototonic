@@ -1164,6 +1164,14 @@ void ThumbsViewer::initThumbs(bool iterative) {
     QFileInfoList thumbFileInfoList = thumbsDir.entryInfoList();
 
     if (iterative) {
+        // EPM: compare with the new listing by name instead of looking each existing file up
+        // again (a stat() per file, and QFileInfo::operator== per pair): on FAT drives every
+        // lookup searches the whole drawer.
+        QHash<QString, int> listed;
+        listed.reserve(thumbFileInfoList.size());
+        for (int j = 0; j < thumbFileInfoList.size(); ++j)
+            listed.insert(thumbFileInfoList.at(j).filePath(), j);
+        QVector<bool> known(thumbFileInfoList.size(), false);
         for (int i = m_model->rowCount() - 1; i >=0 ; --i) {
             QStandardItem *item = m_model->item(i);
             if (!item) {
@@ -1171,15 +1179,16 @@ void ThumbsViewer::initThumbs(bool iterative) {
                 continue;
             }
             const QString filePath = item->data(FileNameRole).toString();
-            QFileInfo file(filePath);
-            if (!file.exists()) {
+            const int j = listed.value(filePath, -1);
+            if (j < 0) {
                 if (!isRowHidden(i))
                     --m_visibleThumbs;
                 m_model->removeRow(i); // file was deleted, drop thumb
                 continue;
             }
-            if (item->data(TimeRole).toDateTime() != file.lastModified()) { // outdated
+            if (item->data(TimeRole).toDateTime() != thumbFileInfoList.at(j).lastModified()) { // outdated
                 m_model->item(i)->setData(false, LoadedRole); // reload
+                m_model->item(i)->setData(QVariant(), EpmProbedRole);
                 m_signatures.remove(filePath);
                 int idx = m_histogramFiles.indexOf(filePath);
                 if (idx > -1) {
@@ -1187,8 +1196,13 @@ void ThumbsViewer::initThumbs(bool iterative) {
                     m_histograms.remove(idx);
                 }
             }
-            thumbFileInfoList.removeAll(file); // we already have this file
+            known[j] = true; // we already have this file
         }
+        QFileInfoList newFiles;
+        for (int j = 0; j < thumbFileInfoList.size(); ++j)
+            if (!known.at(j))
+                newFiles << thumbFileInfoList.at(j);
+        thumbFileInfoList = newFiles;
     }
 
     if (!(thumbsSortFlags & (QDir::Time|QDir::Size|QDir::Type))) {
@@ -1932,13 +1946,21 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
     }
     if (!ignoreExisting && m_model->item(currThumb)->data(LoadedRole).toBool())
         return true;
+#ifdef __amigaos4__
+    EpmDosFile::RecentScope readOnce;   // EPM: the Exif, size and picture reads share one read
+#endif
 
     QSize thumbSizeQ(thumbSize,thumbSize);
     bool imageReadOk = true;
     bool shouldStoreThumbnail = ignoreExisting;
     QString imageFileName = m_model->item(currThumb)->data(FileNameRole).toString();
-    EPM_TRACE("thumb %s: Exif thumbnail", qPrintable(imageFileName));
-    QImage thumb = ignoreExisting ? QImage() : Metadata::thumbnail(imageFileName);
+    // EPM: loadThumbsRange makes two passes; the first only uses saved previews. If it already
+    // found no usable Exif preview and no saved one, don't read the Exif and size again.
+    const QVariant probed = (!fastOnly && !ignoreExisting)
+            ? m_model->item(currThumb)->data(EpmProbedRole) : QVariant();
+    const bool reuseProbe = probed.isValid();
+    EPM_TRACE("thumb %s: Exif thumbnail%s", qPrintable(imageFileName), reuseProbe ? " (known from first pass)" : "");
+    QImage thumb = (ignoreExisting || reuseProbe) ? QImage() : Metadata::thumbnail(imageFileName);
     if (!Settings::alwaysUseExifThumb && qMax(thumb.width(),thumb.height()) < thumbSize*(1.0 - qMax(0,512-thumbSize)/992.0)) {
         thumb = QImage();
     } else if (!thumb.isNull()) {
@@ -1953,6 +1975,9 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         thumbReader.setFileName(imageFileName);
         thumbReader.setQuality(50); // 50 is the threshold where Qt does fast decoding, but still good scaling
         EPM_TRACE("thumb %s: size", qPrintable(imageFileName));
+        if (reuseProbe) {
+            origThumbSize = probed.toSize();
+        } else
 #ifdef __amigaos4__
         if (epmIsHeif(EpmDosFile::readHead(imageFileName, 12))) {
             // EPM: only the file's index is needed for the size (see readThreaded)
@@ -1963,13 +1988,22 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
                 EPM_TRACE("thumb %s: size %dx%d (%d KB read)", qPrintable(imageFileName),
                           origThumbSize.width(), origThumbSize.height(), int(f.bytesFetched() / 1024));
             }
-        } else
+        } else {
+            // EPM: from the copy the Exif step read (or one read, which the picture step reuses)
+            const QByteArray data = EpmDosFile::readAll(imageFileName, 64 * 1024 * 1024);
+            QBuffer buffer;
+            buffer.setData(data);
+            buffer.open(QIODevice::ReadOnly);
+            QImageReader r(&buffer);
+            origThumbSize = (!data.isEmpty() && r.canRead()) ? r.size() : thumbReader.size();
+        }
+        if (false)
 #endif
         origThumbSize = thumbReader.size();
         currentThumbSize = origThumbSize;
 
         EPM_TRACE("thumb %s: thumbnail cache", qPrintable(imageFileName));
-        QString thumbnailPath = ignoreExisting ? QString() : locateThumbnail(imageFileName);
+        QString thumbnailPath = (ignoreExisting || reuseProbe) ? QString() : locateThumbnail(imageFileName);
         if (!thumbnailPath.isEmpty()) {
             if (QImageReader(thumbnailPath).canRead()) {
                 thumbReader.setFileName(thumbnailPath);
@@ -1980,8 +2014,10 @@ bool ThumbsViewer::loadThumb(int currThumb, bool fastOnly, bool ignoreExisting, 
         } else {
             shouldStoreThumbnail = true;
         }
-        if (fastOnly && shouldStoreThumbnail)
+        if (fastOnly && shouldStoreThumbnail) {
+            m_model->item(currThumb)->setData(origThumbSize, EpmProbedRole);
             return false;
+        }
 
 #ifdef __amigaos4__
         // EPM: never kill the reading thread. QThread::terminate() on AmigaOS left the killed

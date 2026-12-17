@@ -26,6 +26,12 @@ public:
     static QByteArray readAll(const QString &unixPath, qint64 maxSize);
     // The first bytes of a file (for recognising its format)
     static QByteArray readHead(const QString &unixPath, int bytes);
+    // Forget the recently read copy of a file (all files if the path is empty); call this
+    // after writing to a file, so the next read sees the new contents.
+    static void forgetRecent(const QString &unixPath = QString());
+    // While one of these is alive, files read whole with readAll() are kept (the last two),
+    // and readAll()/readHead() of the same file use that copy. Use it around one preview.
+    struct RecentScope { RecentScope(); ~RecentScope(); };
 
 protected:
     qint64 readData(char *data, qint64 maxSize) override;

@@ -4,6 +4,8 @@
 #include "epmpath.h"
 
 #include <QImageReader>
+#include <QMutex>
+#include <QElapsedTimer>
 #include <cstring>
 
 #include <proto/exec.h>
@@ -11,6 +13,86 @@
 
 namespace {
 const int Piece = 64 * 1024;
+
+// EPM (test 25): making one preview read the same file up to five times (Exif, two checks
+// for HEIC, the size, the picture). Each read starts with a look-up of the name, and on a
+// FAT drive that searches the whole drawer. While a RecentScope is alive (one preview), the
+// last two files read whole are kept here, so the other reads of the same file come from
+// memory. Nothing is kept outside a scope, so a file changed later is always read again.
+struct Recent { QString path; QByteArray data; qint64 when = 0; };
+QMutex gs_recentLock;
+Recent gs_recent[2];
+int gs_recentNext = 0;
+int gs_scopes = 0;
+QElapsedTimer gs_clock;
+const qint64 KeepMs = 5000;
+const qint64 KeepMax = 16 * 1024 * 1024;
+
+bool recentData(const QString &path, QByteArray *out)
+{
+    QMutexLocker lock(&gs_recentLock);
+    if (!gs_scopes || !gs_clock.isValid())
+        return false;
+    const qint64 now = gs_clock.elapsed();
+    for (const Recent &r : gs_recent) {
+        if (r.path == path && !r.path.isEmpty() && now - r.when < KeepMs) {
+            *out = r.data;
+            return true;
+        }
+    }
+    return false;
+}
+
+void keepData(const QString &path, const QByteArray &data)
+{
+    if (data.size() > KeepMax)
+        return;
+    QMutexLocker lock(&gs_recentLock);
+    if (!gs_scopes)
+        return;
+    if (!gs_clock.isValid())
+        gs_clock.start();
+    for (Recent &r : gs_recent) {
+        if (r.path == path) {
+            r.data = data;
+            r.when = gs_clock.elapsed();
+            return;
+        }
+    }
+    Recent &r = gs_recent[gs_recentNext];
+    gs_recentNext = (gs_recentNext + 1) % 2;
+    r.path = path;
+    r.data = data;
+    r.when = gs_clock.elapsed();
+}
+}
+
+EpmDosFile::RecentScope::RecentScope()
+{
+    QMutexLocker lock(&gs_recentLock);
+    ++gs_scopes;
+}
+
+EpmDosFile::RecentScope::~RecentScope()
+{
+    bool last;
+    {
+        QMutexLocker lock(&gs_recentLock);
+        last = --gs_scopes == 0;
+    }
+    if (last)
+        forgetRecent();
+}
+
+void EpmDosFile::forgetRecent(const QString &unixPath)
+{
+    QMutexLocker lock(&gs_recentLock);
+    for (Recent &r : gs_recent) {
+        if (unixPath.isEmpty() || r.path == unixPath) {
+            r.path.clear();
+            r.data.clear();
+        }
+    }
 }
 
 EpmDosFile::EpmDosFile(const QString &unixPath, QObject *parent)
@@ -116,17 +198,24 @@ qint64 EpmDosFile::readData(char *data, qint64 maxSize)
 
 QByteArray EpmDosFile::readAll(const QString &unixPath, qint64 maxSize)
 {
+    QByteArray data;
+    if (recentData(unixPath, &data))
+        return data.size() <= maxSize ? data : QByteArray();
     EpmDosFile f(unixPath);
     if (!f.open(ReadOnly) || f.size() <= 0 || f.size() > maxSize)
         return QByteArray();
-    QByteArray data(int(f.size()), Qt::Uninitialized);
+    data = QByteArray(int(f.size()), Qt::Uninitialized);
     if (f.read(data.data(), f.size()) != f.size())
         return QByteArray();
+    keepData(unixPath, data);
     return data;
 }
 
 QByteArray EpmDosFile::readHead(const QString &unixPath, int bytes)
 {
+    QByteArray data;
+    if (recentData(unixPath, &data))
+        return data.left(bytes);
     EpmDosFile f(unixPath);
     if (!f.open(ReadOnly))
         return QByteArray();
