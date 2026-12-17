@@ -56,7 +56,12 @@
 #ifdef __amigaos4__
 #include "amiga/epmjpeg.h"
 #include "amiga/epmdosfile.h"
+#include "amiga/epmsystem.h"
+#define EPM_VTRACE(...) do { if (EpmSystem::traceOn()) EpmSystem::trace(__VA_ARGS__); } while (0)
+#else
+#define EPM_VTRACE(...) do {} while (0)
 #endif
+#include <QWindow>
 
 
 #define CLIPBOARD_IMAGE_NAME "clipboard.png"
@@ -173,7 +178,10 @@ ImageViewer::ImageViewer(QWidget *parent) : ImageViewerBase(parent) {
 
     setBackgroundColor();
 
-    makeCanvas(usesOpenGL());
+    // EPM: always start without OpenGL; the OpenGL canvas is made once the window is on screen
+    // and the event loop runs (see scheduleOpenGL), never while Phototonic is still starting up.
+    makeCanvas(false);
+    scheduleOpenGL();
 
     myFilenameLabel = new QLabel(this);
     myFilenameLabel->setVisible(Settings::showImageName);
@@ -362,31 +370,58 @@ void ImageViewer::makeCanvas(bool openGL)
         m_canvas->show();
 }
 
-// EPM: the OpenGL canvas must not be moved to another window part (the Preview panel, and back):
-// on the A1222, Phototonic crashed in ogles2.library when the moved OpenGL widget drew straight
-// away, before its OpenGL context was set up again (test 23 crash log: QDockWidget::setWidget ->
-// paint -> shader compile). So it is taken out before the move and made fresh afterwards.
+// EPM: the OpenGL canvas must not be moved to another window part (the Preview panel, and back),
+// and must not draw before Phototonic's window is on screen. On the A1222, ogles2.library crashed
+// compiling Qt's shaders when the OpenGL canvas drew inside QDockWidget::setWidget while
+// Phototonic was starting with the Preview panel open (test 23 and test 25b crash logs). Test 24
+// only handled ParentAboutToChange, which Qt doesn't send for a widget that hasn't been shown yet,
+// so at start-up the OpenGL canvas was still moved. Now: the canvas is swapped for a plain one on
+// either event, and a new OpenGL canvas is made only later, once the window is shown and exposed
+// and the event loop is running.
 bool ImageViewer::event(QEvent *event)
 {
 #ifndef PHOTOTONIC_NO_GL
-    if (event->type() == QEvent::ParentAboutToChange) {
+    if (event->type() == QEvent::ParentAboutToChange || event->type() == QEvent::ParentChange) {
         if (dynamic_cast<EpmGLCanvas *>(m_canvas)) {
+            EPM_VTRACE("viewer: moving to another window part, OpenGL canvas swapped for a plain one");
             makeCanvas(false);
-            m_glAfterMove = true;
         }
-    } else if (event->type() == QEvent::ParentChange) {
-        if (m_glAfterMove) {
-            m_glAfterMove = false;
-            QTimer::singleShot(0, this, [this]() {
-                if (!dynamic_cast<EpmGLCanvas *>(m_canvas) && usesOpenGL()) {
-                    makeCanvas(true);
-                    viewUpdate();
-                }
-            });
-        }
+        if (event->type() == QEvent::ParentChange)
+            scheduleOpenGL();
     }
 #endif
     return ImageViewerBase::event(event);
+}
+
+void ImageViewer::scheduleOpenGL()
+{
+#ifndef PHOTOTONIC_NO_GL
+    if (!usesOpenGL())
+        return;
+    const int generation = ++m_glGeneration;   // a later move cancels an earlier wait
+    QTimer::singleShot(0, this, [this, generation]() { tryOpenGL(generation); });
+#endif
+}
+
+void ImageViewer::tryOpenGL(int generation)
+{
+#ifndef PHOTOTONIC_NO_GL
+    if (generation != m_glGeneration || dynamic_cast<EpmGLCanvas *>(m_canvas))
+        return;
+    QWidget *top = window();
+    QWindow *handle = top ? top->windowHandle() : nullptr;
+    // not yet: still starting up (no event loop), or the window isn't on screen
+    if (QThread::currentThread()->loopLevel() < 1 || !top->isVisible() || !handle || !handle->isExposed()) {
+        QTimer::singleShot(100, this, [this, generation]() { tryOpenGL(generation); });
+        return;
+    }
+    EPM_VTRACE("viewer: making the OpenGL canvas");
+    makeCanvas(true);
+    viewUpdate();
+    EPM_VTRACE("viewer: OpenGL canvas made");
+#else
+    Q_UNUSED(generation);
+#endif
 }
 
 void ImageViewer::resizeEvent(QResizeEvent *event) {
