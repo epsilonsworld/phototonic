@@ -174,6 +174,9 @@ int main(int argc, char *argv[]) {
         qputenv("XDG_CACHE_HOME", "/PROGDIR/Cache");
     if (qgetenv("TMPDIR").isEmpty())
         qputenv("TMPDIR", "/T");
+    // singletonPath was worked out before main(), before Unix paths and TMPDIR were set
+    // (it came out as "T:/.singleton...", the drawer above T:): work it out again now.
+    singletonPath = QDir::tempPath() + QDir::separator() + ".singleton.Phototonic.";
 #endif
 #ifdef __amigaos4__
     // EPM: Qt looks for its files under its build prefix "/qt6-amiga" (qt6-amiga:). If that

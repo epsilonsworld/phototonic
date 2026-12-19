@@ -25,6 +25,7 @@
 #include <QMovie>
 #include <QTextStream>
 #include <QTimer>
+#include <QTemporaryFile>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -111,6 +112,26 @@ void Phototonic::epmSelfTest()
         check(frames == 3 && rgb, "animated GIF frames", QString("%1 frames: %2").arg(frames).arg(colours.join(" / ")));
         QMovie movie(dir + "/anim.gif");
         check(movie.isValid() && movie.frameCount() == 3, "animated GIF as a movie", QString("%1 frames").arg(movie.frameCount()));
+    }
+
+    // ---- Qt paths in Phototonic's Unix-path mode (Qt changes from the LibreOffice probe)
+    {
+        QStringList drives;
+        bool unixForm = true;
+        for (const QFileInfo &d : QDir::drives()) {
+            drives << d.filePath();
+            if (!d.filePath().startsWith('/') || d.filePath().contains(':'))
+                unixForm = false;
+        }
+        check(unixForm && drives.size() >= 2, "drive list in Unix form", drives.mid(0, 4).join(", "));
+        const QString home = QDir::homePath(), temp = QDir::tempPath();
+        check(home.startsWith('/') && QDir(home).exists() && temp.startsWith('/') && QDir(temp).exists(),
+              "home and temp folders", home + " , " + temp);
+        QTemporaryFile tf;
+        const bool made = tf.open() && tf.write("x", 1) == 1;
+        check(made && tf.fileName().startsWith(temp), "temporary file in the temp folder", tf.fileName());
+        check(QFileInfo("RAM:x").isAbsolute() && QFileInfo("/RAM/x").isAbsolute() && !QFileInfo("x/y").isAbsolute(),
+              "Amiga and Unix paths are absolute", "");
     }
 
     // ---- dates (Qt on AmigaOS)
